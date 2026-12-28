@@ -1,13 +1,12 @@
 // ============================================================
-// OPD LAB SAMPLE REGISTER — COMPLETE APP LOGIC
-// Features:
-// - Big mobile-friendly Daily List Entry (S, E, R, P, H, F, G)
-// - Live List Total & Daily Totals (Vacutainer, Patient, E+H, R+F+G)
-// - Auto-generated Monthly Register (Exact December 2026 OPD structure)
-// - Firebase Firestore Real-Time Sync + LocalStorage Offline Cache
-// - Styled Excel (.xlsx) Export (2 Tabs: Monthly Summary + Daily Lists, Real Formulas, Alternating Grey/White Rows)
-// - Instant A4 PDF Export (Alternating Grey/White Rows, Ready to Send on 31st)
-// - Direct Google Sheets Live Sync via Apps Script Webhook
+// OPD LAB SAMPLE REGISTER v2 — COMPLETE APP LOGIC
+// New in v2:
+// 1. Export Options Popup before PDF & Excel (toggle E+H and R+F+G)
+// 2. Direct WhatsApp / iOS Share Sheet for PDF & Excel
+// 3. Sticky Header Row (Date, S, E, R...) + Sticky Date Col + Sticky Total Row
+// 4. Sunday / OFF label always visible next to Date on side scroll
+// 5. Blank cells instead of 0 on unfilled/upcoming dates (App, PDF & Excel)
+// 6. Pre-configured Firebase + Google Sheet Webhook fallback
 // ============================================================
 
 (function () {
@@ -29,14 +28,17 @@
     registerSuffix: "OPD",
     roomId: window.DEFAULT_LAB_ROOM || "opd-lab-register",
     firebaseConfigJson: "",
-    sheetWebhookUrl: "",
-    autoSyncSheet: false
+    sheetWebhookUrl: window.DEFAULT_SHEET_WEBHOOK_URL || "",
+    autoSyncSheet: !!(window.DEFAULT_SHEET_WEBHOOK_URL),
+    exportIncludeEH: true,
+    exportIncludeRFG: true
   };
 
   let currentDate = getTodayISO();
   let currentMonthYM = currentDate.slice(0, 7); // YYYY-MM
   let editingListId = null;
   let dailyListViewMode = "cards"; // 'cards' | 'grid'
+  let activeExportType = "pdf"; // 'pdf' | 'excel'
 
   // Firebase Handles
   let db = null;
@@ -138,7 +140,13 @@
       const savedData = localStorage.getItem(LS_DATA_KEY);
       if (savedData) daysStore = JSON.parse(savedData) || {};
       const savedSet = localStorage.getItem(LS_SETTINGS_KEY);
-      if (savedSet) settings = { ...settings, ...(JSON.parse(savedSet) || {}) };
+      if (savedSet) {
+        const parsed = JSON.parse(savedSet) || {};
+        settings = { ...settings, ...parsed };
+        if (!settings.sheetWebhookUrl && window.DEFAULT_SHEET_WEBHOOK_URL) {
+          settings.sheetWebhookUrl = window.DEFAULT_SHEET_WEBHOOK_URL;
+        }
+      }
     } catch (e) {
       console.error("Local load error:", e);
     }
@@ -250,7 +258,6 @@
 
     const dayObj = getOrInitDay(currentDate);
 
-    // Status pills
     document.querySelectorAll(".status-pill").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.status === dayObj.status);
     });
@@ -285,7 +292,6 @@
     const lists = dayObj.lists || [];
     document.getElementById("listCountBadge").textContent = lists.length;
 
-    // Form badge
     if (!editingListId) {
       const nextNum = lists.length + 1;
       document.getElementById("formListBadge").textContent = `List #${nextNum}`;
@@ -320,7 +326,6 @@
   function renderListCards(lists) {
     const container = document.getElementById("listsCardContainer");
     container.innerHTML = "";
-    // Show latest list on top for quick checking, with exact List #
     [...lists].reverse().forEach((lst, revIdx) => {
       const idx = lists.length - revIdx;
       const lstTotal = DAILY_ORDER.reduce((acc, k) => acc + num(lst[k]), 0);
@@ -428,7 +433,6 @@
     if (!confirm("Is list ko delete karna hai?")) return;
     const dayObj = getOrInitDay(currentDate);
     dayObj.lists = dayObj.lists.filter((x) => x.id !== listId);
-    // Re-label default List # names cleanly
     dayObj.lists.forEach((l, i) => {
       if (!l.name || l.name.startsWith("List #")) {
         l.name = `List #${i + 1}`;
@@ -545,10 +549,10 @@
       tr.classList.add("clickable-row");
       if (r.type === "sunday") {
         tr.classList.add("row-sunday");
-        tr.innerHTML = `<td class="sticky-col">${r.dateLabel}</td><td colspan="11">${r.label}</td>`;
+        tr.innerHTML = `<td class="sticky-col">${r.dateLabel}</td><td colspan="11" class="off-merged-cell"><span class="off-sticky-label">${escapeHtml(r.label)}</span></td>`;
       } else if (r.type === "off") {
         tr.classList.add("row-off");
-        tr.innerHTML = `<td class="sticky-col">${r.dateLabel}</td><td colspan="11">${r.label}</td>`;
+        tr.innerHTML = `<td class="sticky-col">${r.dateLabel}</td><td colspan="11" class="off-merged-cell"><span class="off-sticky-label">${escapeHtml(r.label)}</span></td>`;
       } else {
         const showVal = (v) => (r.hasData ? v : "");
         tr.innerHTML = `
@@ -560,10 +564,10 @@
           <td>${showVal(r.G)}</td>
           <td>${showVal(r.H)}</td>
           <td>${showVal(r.P)}</td>
-          <td class="col-highlight">${r.hasData ? r.vacutainer : 0}</td>
+          <td class="col-highlight">${showVal(r.vacutainer)}</td>
           <td class="col-highlight">${showVal(r.patients)}</td>
-          <td class="col-highlight">${r.hasData ? r.eh : 0}</td>
-          <td class="col-highlight">${r.hasData ? r.rfg : 0}</td>
+          <td class="col-highlight">${showVal(r.eh)}</td>
+          <td class="col-highlight">${showVal(r.rfg)}</td>
         `;
       }
 
@@ -595,25 +599,112 @@
     `;
   }
 
-  // ==================== EXCEL (.xlsx) EXPORT WITH FORMULAS & STYLING ====================
-  async function exportExcel() {
+  function escapeHtml(str) {
+    return String(str || "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+  }
+
+  // ==================== EXPORT OPTIONS MODAL ====================
+  function openExportModal(type) {
+    activeExportType = type;
+    const title = getMonthTitle(currentMonthYM);
+    document.getElementById("exportModalTitle").textContent =
+      type === "pdf" ? "PDF Report Options" : "Excel (.xlsx) Options";
+    document.getElementById("exportModalSub").textContent = title;
+
+    document.getElementById("optIncludeEH").checked = settings.exportIncludeEH !== false;
+    document.getElementById("optIncludeRFG").checked = settings.exportIncludeRFG !== false;
+
+    const dlBtn = document.getElementById("btnModalDownload");
+    dlBtn.textContent = type === "pdf" ? "⬇️ Download PDF" : "⬇️ Download Excel (.xlsx)";
+    dlBtn.className = "btn btn-lg btn-block " + (type === "pdf" ? "btn-pdf" : "btn-excel");
+
+    const shareBtn = document.getElementById("btnModalShare");
+    shareBtn.textContent = type === "pdf" ? "📤 Share PDF (WhatsApp)" : "📤 Share Excel (WhatsApp)";
+
+    updateExportPreviewText();
+    document.getElementById("exportModalBackdrop").style.display = "flex";
+  }
+
+  function closeExportModal() {
+    document.getElementById("exportModalBackdrop").style.display = "none";
+  }
+
+  function getExportOptions() {
+    const includeEH = document.getElementById("optIncludeEH").checked;
+    const includeRFG = document.getElementById("optIncludeRFG").checked;
+    settings.exportIncludeEH = includeEH;
+    settings.exportIncludeRFG = includeRFG;
+    saveLocal();
+    return { includeEH, includeRFG };
+  }
+
+  function updateExportPreviewText() {
+    const incEH = document.getElementById("optIncludeEH").checked;
+    const incRFG = document.getElementById("optIncludeRFG").checked;
+    const cols = ["Date", "S", "E", "R", "F", "G", "H", "P", "Total Vacutainer", "Total Patient"];
+    if (incEH) cols.push("E+H");
+    if (incRFG) cols.push("R+F+G");
+    document.getElementById("exportColsPreview").textContent = `Columns (${cols.length}): ${cols.join(" • ")}`;
+  }
+
+  async function shareOrDownloadBlob(blob, filename, mimeType, preferShare) {
+    if (preferShare && navigator.share) {
+      try {
+        const file = new File([blob], filename, { type: mimeType });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: filename.replace(/\.[^.]+$/, ""),
+            text: `${getMonthTitle(currentMonthYM)} Report`
+          });
+          showToast("Share menu opened!");
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === "AbortError") {
+          return; // user cancelled share sheet
+        }
+        console.warn("Web Share fallback to download:", err);
+      }
+    }
+    downloadBlob(blob, filename);
+    showToast(`Downloaded: ${filename}`);
+  }
+
+  // ==================== EXCEL (.xlsx) EXPORT WITH DYNAMIC COLUMNS & FORMULAS ====================
+  async function generateExcel(preferShare = false) {
     if (typeof ExcelJS === "undefined") {
       showToast("Excel library loading, internet check karein");
       return;
     }
 
+    const opts = getExportOptions();
     const data = buildMonthDataset(currentMonthYM);
     const wb = new ExcelJS.Workbook();
     wb.creator = settings.labName || "OPD Lab Register";
     wb.created = new Date();
+
+    const headers = ["Date", "S", "E", "R", "F", "G", "H", "P", "Total Vacutainer", "Total Patient"];
+    const colWidths = [13, 8, 8, 8, 8, 8, 8, 8, 16, 14];
+    if (opts.includeEH) {
+      headers.push("E+H");
+      colWidths.push(10);
+    }
+    if (opts.includeRFG) {
+      headers.push("R+F+G");
+      colWidths.push(10);
+    }
+    const totalCols = headers.length;
+    const lastColLetter = colToLetter(totalCols);
 
     // --- TAB 1: MONTHLY SUMMARY ---
     const ws = wb.addWorksheet("Monthly Summary", {
       pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 1 }
     });
 
-    // Title Row
-    ws.mergeCells("A1:L1");
+    ws.mergeCells(`A1:${lastColLetter}1`);
     const titleCell = ws.getCell("A1");
     titleCell.value = data.title;
     titleCell.font = { name: "Calibri", size: 15, bold: true, color: { argb: "FFFFFFFF" } };
@@ -621,8 +712,6 @@
     titleCell.alignment = { horizontal: "center", vertical: "middle" };
     ws.getRow(1).height = 28;
 
-    // Header Row
-    const headers = ["Date", "S", "E", "R", "F", "G", "H", "P", "Total Vacutainer", "Total Patient", "E+H", "R+F+G"];
     const headerRow = ws.addRow(headers);
     headerRow.height = 22;
     headerRow.eachCell((cell) => {
@@ -640,11 +729,11 @@
 
       if (r.type === "sunday" || r.type === "off") {
         const row = ws.addRow([r.dateLabel, r.label]);
-        ws.mergeCells(`B${excelRowNum}:L${excelRowNum}`);
+        ws.mergeCells(`B${excelRowNum}:${lastColLetter}${excelRowNum}`);
         row.height = 20;
         const fillArgb = r.type === "sunday" ? "FFFEF3C7" : "FFFEE2E2";
         const fontArgb = r.type === "sunday" ? "FF92400E" : "FF991B1B";
-        for (let c = 1; c <= 12; c++) {
+        for (let c = 1; c <= totalCols; c++) {
           const cell = row.getCell(c);
           cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fillArgb } };
           cell.font = { name: "Calibri", size: 11, bold: true, color: { argb: fontArgb } };
@@ -652,7 +741,7 @@
           cell.border = thinBorder();
         }
       } else {
-        const row = ws.addRow([
+        const rowVals = [
           r.dateLabel,
           r.hasData ? r.S : null,
           r.hasData ? r.E : null,
@@ -661,11 +750,26 @@
           r.hasData ? r.G : null,
           r.hasData ? r.H : null,
           r.hasData ? r.P : null,
-          { formula: `SUM(B${excelRowNum}:H${excelRowNum})`, result: r.vacutainer },
-          r.hasData ? r.patients : null,
-          { formula: `C${excelRowNum}+G${excelRowNum}`, result: r.eh },
-          { formula: `D${excelRowNum}+E${excelRowNum}+F${excelRowNum}`, result: r.rfg }
-        ]);
+          {
+            formula: `IF(COUNTA(B${excelRowNum}:H${excelRowNum})=0,"",SUM(B${excelRowNum}:H${excelRowNum}))`,
+            result: r.hasData ? r.vacutainer : ""
+          },
+          r.hasData ? r.patients : null
+        ];
+        if (opts.includeEH) {
+          rowVals.push({
+            formula: `IF(COUNTA(C${excelRowNum},G${excelRowNum})=0,"",SUM(C${excelRowNum},G${excelRowNum}))`,
+            result: r.hasData ? r.eh : ""
+          });
+        }
+        if (opts.includeRFG) {
+          rowVals.push({
+            formula: `IF(COUNTA(D${excelRowNum},E${excelRowNum},F${excelRowNum})=0,"",SUM(D${excelRowNum},E${excelRowNum},F${excelRowNum}))`,
+            result: r.hasData ? r.rfg : ""
+          });
+        }
+
+        const row = ws.addRow(rowVals);
         row.height = 20;
         row.eachCell({ includeEmpty: true }, (cell, colNum) => {
           cell.fill = rowFill;
@@ -681,7 +785,7 @@
     });
 
     const lastDataRow = firstDataRow + data.rows.length - 1;
-    const totalRow = ws.addRow([
+    const totalVals = [
       "Total",
       { formula: `SUM(B${firstDataRow}:B${lastDataRow})`, result: data.grand.S },
       { formula: `SUM(C${firstDataRow}:C${lastDataRow})`, result: data.grand.E },
@@ -691,10 +795,19 @@
       { formula: `SUM(G${firstDataRow}:G${lastDataRow})`, result: data.grand.H },
       { formula: `SUM(H${firstDataRow}:H${lastDataRow})`, result: data.grand.P },
       { formula: `SUM(I${firstDataRow}:I${lastDataRow})`, result: data.grand.vacutainer },
-      { formula: `SUM(J${firstDataRow}:J${lastDataRow})`, result: data.grand.patients },
-      { formula: `SUM(K${firstDataRow}:K${lastDataRow})`, result: data.grand.eh },
-      { formula: `SUM(L${firstDataRow}:L${lastDataRow})`, result: data.grand.rfg }
-    ]);
+      { formula: `SUM(J${firstDataRow}:J${lastDataRow})`, result: data.grand.patients }
+    ];
+    let extraColIdx = 11;
+    if (opts.includeEH) {
+      const colL = colToLetter(extraColIdx++);
+      totalVals.push({ formula: `SUM(${colL}${firstDataRow}:${colL}${lastDataRow})`, result: data.grand.eh });
+    }
+    if (opts.includeRFG) {
+      const colL = colToLetter(extraColIdx++);
+      totalVals.push({ formula: `SUM(${colL}${firstDataRow}:${colL}${lastDataRow})`, result: data.grand.rfg });
+    }
+
+    const totalRow = ws.addRow(totalVals);
     totalRow.height = 24;
     totalRow.eachCell((cell) => {
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F766E" } };
@@ -703,10 +816,7 @@
       cell.border = thinBorder();
     });
 
-    ws.columns = [
-      { width: 13 }, { width: 8 }, { width: 8 }, { width: 8 }, { width: 8 }, { width: 8 },
-      { width: 8 }, { width: 8 }, { width: 16 }, { width: 14 }, { width: 10 }, { width: 10 }
-    ];
+    ws.columns = colWidths.map((w) => ({ width: w }));
 
     // --- TAB 2: DAILY LISTS BREAKDOWN ---
     const wsDaily = wb.addWorksheet("Daily Lists");
@@ -788,14 +898,15 @@
         c.alignment = { horizontal: "center" };
         c.border = thinBorder();
       }
-      curRow++; // Blank separator row
+      curRow++;
     });
 
     const buf = await wb.xlsx.writeBuffer();
-    const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const blob = new Blob([buf], { type: mime });
     const filename = `${data.title.replace(/\s+/g, "_")}.xlsx`;
-    downloadBlob(blob, filename);
-    showToast(`Excel downloaded: ${filename}`);
+    closeExportModal();
+    await shareOrDownloadBlob(blob, filename, mime, preferShare);
   }
 
   function thinBorder() {
@@ -828,16 +939,17 @@
     setTimeout(() => {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    }, 200);
+    }, 250);
   }
 
-  // ==================== CRISP 1-PAGE A4 PDF EXPORT ====================
-  function exportPDF() {
+  // ==================== CRISP 1-PAGE A4 PDF EXPORT WITH COLUMN TOGGLES & WHATSAPP SHARE ====================
+  async function generatePDF(preferShare = false) {
     if (typeof window.jspdf === "undefined") {
       showToast("PDF library loading, internet check karein");
       return;
     }
 
+    const opts = getExportOptions();
     const data = buildMonthDataset(currentMonthYM);
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
@@ -855,14 +967,18 @@
       doc.text(settings.labName.trim(), 105, 17, { align: "center" });
     }
 
-    const head = [["Date", "S", "E", "R", "F", "G", "H", "P", "Total\nVacutainer", "Total\nPatient", "E+H", "R+F+G"]];
+    const headRow = ["Date", "S", "E", "R", "F", "G", "H", "P", "Total\nVacutainer", "Total\nPatient"];
+    if (opts.includeEH) headRow.push("E+H");
+    if (opts.includeRFG) headRow.push("R+F+G");
+    const totalCols = headRow.length;
+
     const body = data.rows.map((r) => {
       if (r.type === "sunday" || r.type === "off") {
         return [
           { content: r.dateLabel, styles: { fontStyle: "bold" } },
           {
             content: r.label,
-            colSpan: 11,
+            colSpan: totalCols - 1,
             styles: {
               halign: "center",
               fontStyle: "bold",
@@ -872,7 +988,7 @@
           }
         ];
       }
-      return [
+      const row = [
         r.dateLabel,
         r.hasData ? String(r.S) : "",
         r.hasData ? String(r.E) : "",
@@ -881,30 +997,43 @@
         r.hasData ? String(r.G) : "",
         r.hasData ? String(r.H) : "",
         r.hasData ? String(r.P) : "",
-        r.hasData ? String(r.vacutainer) : "0",
-        r.hasData ? String(r.patients) : "",
-        r.hasData ? String(r.eh) : "0",
-        r.hasData ? String(r.rfg) : "0"
+        r.hasData ? String(r.vacutainer) : "",
+        r.hasData ? String(r.patients) : ""
       ];
+      if (opts.includeEH) row.push(r.hasData ? String(r.eh) : "");
+      if (opts.includeRFG) row.push(r.hasData ? String(r.rfg) : "");
+      return row;
     });
 
     const g = data.grand;
-    const foot = [[
+    const footRow = [
       "Total",
       String(g.S), String(g.E), String(g.R), String(g.F), String(g.G), String(g.H), String(g.P),
-      String(g.vacutainer), String(g.patients), String(g.eh), String(g.rfg)
-    ]];
+      String(g.vacutainer), String(g.patients)
+    ];
+    if (opts.includeEH) footRow.push(String(g.eh));
+    if (opts.includeRFG) footRow.push(String(g.rfg));
+
+    const columnStyles = {
+      0: { cellWidth: 23, fontStyle: "bold" },
+      8: { fontStyle: "bold" },
+      9: { fontStyle: "bold" }
+    };
+    if (totalCols >= 11) columnStyles[10] = { fontStyle: "bold" };
+    if (totalCols >= 12) columnStyles[11] = { fontStyle: "bold" };
+
+    const fontSize = totalCols <= 10 ? 9.2 : 8.5;
 
     doc.autoTable({
       startY: 21,
-      head,
+      head: [headRow],
       body,
-      foot,
+      foot: [footRow],
       theme: "grid",
       margin: { left: 8, right: 8, bottom: 8 },
       styles: {
-        fontSize: 8.5,
-        cellPadding: 1.7,
+        fontSize,
+        cellPadding: 1.75,
         halign: "center",
         valign: "middle",
         lineColor: [203, 213, 225],
@@ -915,9 +1044,8 @@
         fillColor: [30, 41, 59],
         textColor: [255, 255, 255],
         fontStyle: "bold",
-        fontSize: 8.5
+        fontSize
       },
-      // Alternating light grey & white rows!
       alternateRowStyles: {
         fillColor: [241, 245, 249]
       },
@@ -928,20 +1056,15 @@
         fillColor: [15, 118, 110],
         textColor: [255, 255, 255],
         fontStyle: "bold",
-        fontSize: 9
+        fontSize: fontSize + 0.4
       },
-      columnStyles: {
-        0: { cellWidth: 22, fontStyle: "bold" },
-        8: { fontStyle: "bold" },
-        9: { fontStyle: "bold" },
-        10: { fontStyle: "bold" },
-        11: { fontStyle: "bold" }
-      }
+      columnStyles
     });
 
     const filename = `${data.title.replace(/\s+/g, "_")}.pdf`;
-    doc.save(filename);
-    showToast(`PDF downloaded: ${filename}`);
+    const blob = doc.output("blob");
+    closeExportModal();
+    await shareOrDownloadBlob(blob, filename, "application/pdf", preferShare);
   }
 
   // ==================== DIRECT GOOGLE SHEETS SYNC ====================
@@ -995,7 +1118,7 @@
 
   // ==================== SETTINGS & BACKUP ====================
   function loadSettingsUI() {
-    document.getElementById("headerTitle").textContent = settings.labName || "OPD Lab Register";
+    document.getElementById("headerTitle").textContent = settings.labName || "OPD Sample Register";
     document.getElementById("setLabName").value = settings.labName || "";
     document.getElementById("setSuffix").value = settings.registerSuffix || "OPD";
     document.getElementById("setRoomId").value = settings.roomId || "opd-lab-register";
@@ -1008,7 +1131,7 @@
   function exportJsonBackup() {
     const backup = {
       app: "OPD_LAB_REGISTER",
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       settings: {
         labName: settings.labName,
@@ -1215,7 +1338,7 @@
       renderDailyView();
     });
 
-    // Monthly Navigation & Exports
+    // Monthly Navigation & Export Modals
     document.getElementById("btnPrevMonth").addEventListener("click", () => {
       currentMonthYM = shiftMonth(currentMonthYM, -1);
       renderMonthlyView();
@@ -1224,10 +1347,26 @@
       currentMonthYM = shiftMonth(currentMonthYM, 1);
       renderMonthlyView();
     });
-    document.getElementById("btnExportExcel").addEventListener("click", exportExcel);
-    document.getElementById("btnExportPDF").addEventListener("click", exportPDF);
+    document.getElementById("btnExportExcel").addEventListener("click", () => openExportModal("excel"));
+    document.getElementById("btnExportPDF").addEventListener("click", () => openExportModal("pdf"));
     document.getElementById("btnSyncGoogleSheet").addEventListener("click", () => {
       syncMonthToGoogleSheet(currentMonthYM, false);
+    });
+
+    // Export Modal Controls
+    document.getElementById("btnCloseExportModal").addEventListener("click", closeExportModal);
+    document.getElementById("exportModalBackdrop").addEventListener("click", (e) => {
+      if (e.target.id === "exportModalBackdrop") closeExportModal();
+    });
+    document.getElementById("optIncludeEH").addEventListener("change", updateExportPreviewText);
+    document.getElementById("optIncludeRFG").addEventListener("change", updateExportPreviewText);
+    document.getElementById("btnModalShare").addEventListener("click", () => {
+      if (activeExportType === "pdf") generatePDF(true);
+      else generateExcel(true);
+    });
+    document.getElementById("btnModalDownload").addEventListener("click", () => {
+      if (activeExportType === "pdf") generatePDF(false);
+      else generateExcel(false);
     });
 
     // Settings

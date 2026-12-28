@@ -8,16 +8,16 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>OPD Lab Sample Register</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=2" />
   <!-- ExcelJS for styled .xlsx export with real formulas & alternating grey/white rows -->
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
-  <!-- jsPDF + AutoTable for crisp 1-click A4 PDF export -->
+  <!-- jsPDF + AutoTable for crisp 1-page A4 PDF export -->
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
-  <!-- Firebase v10 Compat SDK (zero build step needed) -->
+  <!-- Firebase v10 Compat SDK -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-  <script src="firebase-config.js"></script>
+  <script src="firebase-config.js?v=2"></script>
 </head>
 <body>
   <!-- TOP HEADER -->
@@ -25,7 +25,7 @@
     <div class="header-left">
       <div class="brand-icon">🧪</div>
       <div>
-        <h1 class="app-title" id="headerTitle">OPD Lab Register</h1>
+        <h1 class="app-title" id="headerTitle">OPD Sample Register</h1>
         <div class="sync-badge" id="syncStatusBadge">
           <span class="dot offline"></span>
           <span id="syncStatusText">Local Mode</span>
@@ -182,8 +182,8 @@
           <!-- Card View -->
           <div id="listsCardContainer" class="lists-cards-wrap"></div>
 
-          <!-- Daily Sheet Matrix View (Exact replica of Daily Sheet) -->
-          <div id="listsGridContainer" class="table-scroll-wrap" style="display:none;"></div>
+          <!-- Daily Sheet Matrix View -->
+          <div id="listsGridContainer" class="table-scroll-wrap daily-scroll-wrap" style="display:none;"></div>
         </div>
       </div>
     </section>
@@ -221,10 +221,10 @@
         </button>
       </div>
 
-      <!-- Full Monthly Register Table -->
+      <!-- Full Monthly Register Table with Sticky Header, Sticky Date & Sticky Total -->
       <div class="card monthly-table-card">
-        <div class="table-hint">Kisi bhi date par tap karke us din ka data edit karein →</div>
-        <div class="table-scroll-wrap">
+        <div class="table-hint">Kisi bhi date par tap karke edit karein • Heading &amp; Total locked rahenge</div>
+        <div class="table-scroll-wrap monthly-scroll-wrap">
           <table class="monthly-table" id="monthlyTable">
             <thead>
               <tr>
@@ -255,7 +255,7 @@
       <div class="card settings-card">
         <h3>🏥 Register Header Settings</h3>
         <div class="form-group">
-          <label for="setLabName">Lab / Hospital Title (PDF & Excel Header)</label>
+          <label for="setLabName">Lab / Hospital Title (PDF &amp; Excel Header)</label>
           <input type="text" id="setLabName" placeholder="e.g. NCI AIIMS - Core Lab OPD" />
         </div>
         <div class="form-group">
@@ -269,15 +269,15 @@
       <div class="card settings-card">
         <h3>🔥 Firebase Cloud Sync (Real-time)</h3>
         <p class="help-text">
-          Phone aur Laptop dono par same data live sync rakhne ke liye apna Firebase config paste karein (ya <code>firebase-config.js</code> file mein daalein).
+          Firebase pehle se connected hai. Phone aur Laptop dono par same Room ID rakhne par data live sync rahega.
         </p>
         <div class="form-group">
           <label for="setRoomId">Lab Room / Collection ID</label>
           <input type="text" id="setRoomId" placeholder="opd-lab-register" />
         </div>
         <div class="form-group">
-          <label for="setFirebaseJson">Firebase Config JSON (Optional if already in firebase-config.js)</label>
-          <textarea id="setFirebaseJson" rows="5" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'></textarea>
+          <label for="setFirebaseJson">Firebase Config JSON (Optional — already set in firebase-config.js)</label>
+          <textarea id="setFirebaseJson" rows="4" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'></textarea>
         </div>
         <div class="btn-row">
           <button class="btn btn-primary" id="btnSaveFirebase">Connect Firebase</button>
@@ -289,7 +289,7 @@
       <div class="card settings-card">
         <h3>📊 Direct Google Sheets Live Sync</h3>
         <p class="help-text">
-          ZIP ke andar <code>google-apps-script.gs</code> file hai. Use apne Google Sheet &gt; Extensions &gt; Apps Script mein paste karke Web App deploy karein aur URL yahan paste kar dein. Fir ek tap mein aapki Google Sheet update ho jayegi!
+          App se data seedha aapki Google Sheet mein sync hota hai.
         </p>
         <div class="form-group">
           <label for="setSheetUrl">Google Apps Script Web App URL</label>
@@ -307,9 +307,9 @@
 
       <!-- Backup & Restore -->
       <div class="card settings-card">
-        <h3>💾 Backup & Restore (Import Dec 2026 Data)</h3>
+        <h3>💾 Backup &amp; Restore</h3>
         <p class="help-text">
-          ZIP mein <code>december-2026-backup.json</code> file hai — use yahan se Import karke 1-26 December ka data turant load kar sakte hain.
+          Kabhi bhi apna poora data JSON file mein backup download karein ya purana backup restore karein.
         </p>
         <div class="btn-row">
           <button class="btn btn-outline" id="btnExportJson">⬇️ Download Backup (.json)</button>
@@ -321,6 +321,52 @@
       </div>
     </section>
   </main>
+
+  <!-- ==================== EXPORT OPTIONS MODAL (PDF / EXCEL) ==================== -->
+  <div id="exportModalBackdrop" class="modal-backdrop" style="display:none;">
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+      <div class="modal-header">
+        <div>
+          <h3 id="exportModalTitle">PDF Report Options</h3>
+          <div class="modal-sub" id="exportModalSub">December 2026 OPD</div>
+        </div>
+        <button class="modal-close" id="btnCloseExportModal" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="modal-section-label">Extra Columns (Print / Export ke liye chunein):</div>
+
+        <label class="option-switch-card">
+          <div class="opt-info">
+            <strong>E + H Column</strong>
+            <span>EDTA + Heparin combined total</span>
+          </div>
+          <input type="checkbox" id="optIncludeEH" class="toggle-check" checked />
+        </label>
+
+        <label class="option-switch-card">
+          <div class="opt-info">
+            <strong>R + F + G Column</strong>
+            <span>R + Fluoride + G combined total</span>
+          </div>
+          <input type="checkbox" id="optIncludeRFG" class="toggle-check" checked />
+        </label>
+
+        <div class="modal-preview-box" id="exportColsPreview">
+          Included: Date, S, E, R, F, G, H, P, Total Vacutainer, Total Patient, E+H, R+F+G
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-whatsapp btn-lg btn-block" id="btnModalShare">
+          📤 Share on WhatsApp
+        </button>
+        <button class="btn btn-primary btn-lg btn-block" id="btnModalDownload">
+          ⬇️ Download File
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- BOTTOM NAVIGATION -->
   <nav class="bottom-nav">
@@ -341,6 +387,6 @@
   <!-- TOAST -->
   <div id="toast" class="toast"></div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>

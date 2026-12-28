@@ -7,11 +7,11 @@
   --text: #0f172a;
   --muted: #64748b;
   --border: #e2e8f0;
-  --zebra: #f3f4f6;
   --danger: #dc2626;
   --excel: #15803d;
   --pdf: #b91c1c;
   --sheet: #1d4ed8;
+  --whatsapp: #16a34a;
   --radius: 14px;
   --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
 }
@@ -27,7 +27,7 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
   background: var(--bg);
   color: var(--text);
-  padding-bottom: 84px;
+  padding-bottom: 86px;
   min-height: 100vh;
 }
 
@@ -485,6 +485,7 @@ body {
 .btn-excel { background: var(--excel); color: #fff; }
 .btn-pdf { background: var(--pdf); color: #fff; }
 .btn-sheet { background: var(--sheet); color: #fff; }
+.btn-whatsapp { background: var(--whatsapp); color: #fff; }
 
 /* SAVED LISTS */
 .section-header {
@@ -634,33 +635,57 @@ body {
   font-weight: 600;
 }
 
+/* STICKY TABLE SCROLL WRAPPERS (iOS Safari Safe!) */
 .table-scroll-wrap {
-  overflow-x: auto;
+  overflow: auto;
   -webkit-overflow-scrolling: touch;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
+  position: relative;
+  background: #fff;
 }
 
+/* Monthly table gets vertical scroll container so Header (top), Date (left), AND Total (bottom) stay pinned! */
+.monthly-scroll-wrap {
+  max-height: calc(100vh - 210px);
+  min-height: 360px;
+}
+
+.daily-scroll-wrap {
+  max-height: 420px;
+}
+
+/* IMPORTANT: border-collapse: separate prevents iOS Safari sticky cell border bugs */
 .monthly-table, .daily-grid-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 14px;
   white-space: nowrap;
 }
 
-.monthly-table th, .daily-grid-table th {
+/* Sticky Top Header Row */
+.monthly-table thead th,
+.daily-grid-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   background: #1e293b;
   color: #fff;
-  padding: 10px 10px;
+  padding: 11px 11px;
   font-weight: 800;
   text-align: center;
-  border: 1px solid #334155;
+  border-right: 1px solid #334155;
+  border-bottom: 2px solid #0f172a;
 }
 
-.monthly-table td, .daily-grid-table td {
-  padding: 9px 10px;
+/* Body Cells */
+.monthly-table tbody td,
+.daily-grid-table tbody td {
+  padding: 9px 11px;
   text-align: center;
-  border: 1px solid #d1d5db;
+  border-right: 1px solid #d1d5db;
+  border-bottom: 1px solid #d1d5db;
   font-weight: 600;
 }
 
@@ -681,20 +706,29 @@ body {
   background: #e0f2fe !important;
 }
 
+/* Sticky Left Column (Date / Tube) */
 .monthly-table .sticky-col,
 .daily-grid-table .sticky-col {
   position: sticky;
   left: 0;
-  z-index: 2;
-  font-weight: 800;
-  border-right: 2px solid #94a3b8;
-}
-.monthly-table thead .sticky-col,
-.daily-grid-table thead .sticky-col {
   z-index: 3;
-  background: #0f172a;
+  font-weight: 800;
+  border-right: 2px solid #94a3b8 !important;
+}
+.monthly-table .sticky-col {
+  min-width: 102px;
+  width: 102px;
 }
 
+/* Top-Left Corner Intersection (Date header) */
+.monthly-table thead th.sticky-col,
+.daily-grid-table thead th.sticky-col {
+  z-index: 6;
+  background: #0f172a;
+  border-right: 2px solid #475569 !important;
+}
+
+/* Sticky Sunday / OFF rows — label ALWAYS visible next to Date on side scroll! */
 .monthly-table tr.row-sunday td {
   background: #fef3c7 !important;
   color: #92400e;
@@ -705,19 +739,169 @@ body {
   color: #991b1b;
   font-weight: 800;
 }
+.off-merged-cell {
+  text-align: left !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+.off-sticky-label {
+  position: sticky;
+  left: 112px;
+  display: inline-block;
+  padding: 0 12px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+}
 
-.monthly-table tfoot td, .daily-grid-table tfoot td {
+/* Sticky Bottom Total Row */
+.monthly-table tfoot td,
+.daily-grid-table tfoot td {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
   background: #0f766e !important;
   color: #fff !important;
   font-weight: 900;
   font-size: 15px;
-  padding: 11px 10px;
-  border: 1px solid #0d5e58;
+  padding: 11px 11px;
+  border-top: 2px solid #0d5e58;
+  border-right: 1px solid #148f85;
+}
+
+/* Bottom-Left Corner Intersection (Total label) */
+.monthly-table tfoot td.sticky-col,
+.daily-grid-table tfoot td.sticky-col {
+  z-index: 6;
+  background: #0d5e58 !important;
+  border-right: 2px solid #2dd4bf !important;
 }
 
 .col-highlight {
   font-weight: 800 !important;
   color: #0f172a;
+}
+
+/* EXPORT OPTIONS MODAL */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+}
+
+.modal-sheet {
+  width: 100%;
+  max-width: 460px;
+  background: #fff;
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.28);
+  animation: slideUp 0.18s ease-out;
+  margin-bottom: calc(8px + env(safe-area-inset-bottom));
+}
+
+@keyframes slideUp {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.modal-header h3 {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text);
+}
+.modal-sub {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary);
+  margin-top: 2px;
+}
+
+.modal-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: #f1f5f9;
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.modal-section-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-bottom: 10px;
+}
+
+.option-switch-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  background: #f8fafc;
+  margin-bottom: 10px;
+  cursor: pointer;
+}
+.option-switch-card:has(.toggle-check:checked) {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+
+.opt-info strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+}
+.opt-info span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.toggle-check {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.modal-preview-box {
+  background: #f1f5f9;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  line-height: 1.45;
+  margin-bottom: 16px;
+}
+
+.modal-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* SETTINGS */
@@ -847,5 +1031,11 @@ body {
   }
   .monthly-kpi-strip {
     grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (min-width: 600px) {
+  .modal-backdrop {
+    align-items: center;
   }
 }
