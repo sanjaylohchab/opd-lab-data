@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>OPD Lab Sample Register</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="style.css" />
+  <!-- ExcelJS for styled .xlsx export with real formulas & alternating grey/white rows -->
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <!-- jsPDF + AutoTable for crisp 1-click A4 PDF export -->
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <!-- Firebase v10 Compat SDK (zero build step needed) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <script src="firebase-config.js"></script>
+</head>
+<body>
+  <!-- TOP HEADER -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="brand-icon">🧪</div>
+      <div>
+        <h1 class="app-title" id="headerTitle">OPD Lab Register</h1>
+        <div class="sync-badge" id="syncStatusBadge">
+          <span class="dot offline"></span>
+          <span id="syncStatusText">Local Mode</span>
+        </div>
+      </div>
+    </div>
+    <div class="header-right">
+      <button class="icon-btn" id="btnQuickSyncSheet" title="Sync to Google Sheet" style="display:none;">
+        <span>📊</span>
+      </button>
+      <button class="icon-btn" id="btnTodayJump" title="Jump to Today">Today</button>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT -->
+  <main class="main-container">
+    <!-- ==================== TAB 1: DAILY ENTRY ==================== -->
+    <section id="tab-daily" class="tab-panel active">
+      <!-- Date Bar -->
+      <div class="date-bar card">
+        <button class="nav-arrow" id="btnPrevDay" aria-label="Previous Day">‹</button>
+        <div class="date-picker-wrap">
+          <input type="date" id="dailyDateInput" class="date-input-hidden" />
+          <div class="date-display" id="dailyDateDisplay">28-12-2026</div>
+          <div class="weekday-display" id="dailyWeekdayDisplay">Monday</div>
+        </div>
+        <button class="nav-arrow" id="btnNextDay" aria-label="Next Day">›</button>
+      </div>
+
+      <!-- Day Status Toggle -->
+      <div class="status-row">
+        <button class="status-pill active" data-status="working" id="pillWorking">Working Day</button>
+        <button class="status-pill" data-status="sunday" id="pillSunday">Sunday</button>
+        <button class="status-pill" data-status="off" id="pillOff">OFF / Holiday</button>
+      </div>
+
+      <!-- OFF / Sunday Notice Banner -->
+      <div id="offDayBanner" class="off-banner card" style="display:none;">
+        <div class="off-banner-icon">📅</div>
+        <h3 id="offBannerTitle">Sunday</h3>
+        <p>Is din ko Monthly Sheet mein <strong id="offBannerLabelText">Sunday</strong> dikhaya jayega.</p>
+        <div class="off-label-edit" id="offLabelEditWrap" style="display:none;">
+          <input type="text" id="customOffLabel" placeholder="Label (e.g. OFF, GH, Holi)" value="OFF" />
+          <button class="btn btn-sm btn-primary" id="btnSaveOffLabel">Update Label</button>
+        </div>
+        <button class="btn btn-outline btn-sm" id="btnSwitchWorking">Working Day Banayein</button>
+      </div>
+
+      <!-- Working Day Workspace -->
+      <div id="workingDayWorkspace">
+        <!-- Day Summary KPI + Total Patient Input -->
+        <div class="card summary-card">
+          <div class="kpi-grid">
+            <div class="kpi-box kpi-primary">
+              <span class="kpi-label">Total Vacutainer</span>
+              <span class="kpi-val" id="dayTotalVac">0</span>
+            </div>
+            <div class="kpi-box kpi-patient">
+              <label for="dayPatientInput" class="kpi-label">Total Patient ✎</label>
+              <input type="number" inputmode="numeric" pattern="[0-9]*" id="dayPatientInput" class="patient-input" placeholder="0" min="0" />
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">E + H</span>
+              <span class="kpi-val" id="dayTotalEH">0</span>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">R + F + G</span>
+              <span class="kpi-val" id="dayTotalRFG">0</span>
+            </div>
+          </div>
+
+          <!-- Tube Breakdown Chips -->
+          <div class="tube-summary-strip">
+            <div class="tube-chip c-S"><span>S</span><strong id="sumS">0</strong></div>
+            <div class="tube-chip c-E"><span>E</span><strong id="sumE">0</strong></div>
+            <div class="tube-chip c-R"><span>R</span><strong id="sumR">0</strong></div>
+            <div class="tube-chip c-F"><span>F</span><strong id="sumF">0</strong></div>
+            <div class="tube-chip c-G"><span>G</span><strong id="sumG">0</strong></div>
+            <div class="tube-chip c-H"><span>H</span><strong id="sumH">0</strong></div>
+            <div class="tube-chip c-P"><span>P</span><strong id="sumP">0</strong></div>
+          </div>
+        </div>
+
+        <!-- BIG LIST ENTRY FORM CARD -->
+        <div class="card entry-card">
+          <div class="entry-header">
+            <div>
+              <span class="list-badge" id="formListBadge">List #1</span>
+              <span class="editing-tag" id="editingTag" style="display:none;">Editing</span>
+            </div>
+            <div class="live-list-total">
+              List Total: <strong id="liveListTotal">0</strong>
+            </div>
+          </div>
+
+          <div class="tube-inputs-grid">
+            <div class="tube-field f-S">
+              <label for="inS">S</label>
+              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inS" class="big-num-input" placeholder="0" min="0" />
+            </div>
+            <div class="tube-field f-E">
+              <label for="inE">E</label>
+              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inE" class="big-num-input" placeholder="0" min="0" />
+            </div>
+            <div class="tube-field f-R">
+              <label for="inR">R</label>
+              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inR" class="big-num-input" placeholder="0" min="0" />
+            </div>
+            <div class="tube-field f-P">
+              <label for="inP">P</label>
+              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inP" class="big-num-input" placeholder="0" min="0" />
+            </div>
+            <div class="tube-field f-H">
+              <label for="inH">H</label>
+              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inH" class="big-num-input" placeholder="0" min="0" />
+            </div>
+            <div class="tube-field f-F">
+              <label for="inF">F</label>
+              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inF" class="big-num-input" placeholder="0" min="0" />
+            </div>
+            <div class="tube-field f-G">
+              <label for="inG">G</label>
+              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inG" class="big-num-input" placeholder="0" min="0" />
+            </div>
+            <div class="tube-field f-action">
+              <button class="btn-clear-mini" id="btnClearForm" type="button">Clear</button>
+            </div>
+          </div>
+
+          <div class="entry-actions">
+            <button class="btn btn-primary btn-lg btn-block" id="btnSaveList" type="button">
+              + Save List #1
+            </button>
+            <button class="btn btn-outline btn-lg" id="btnCancelEdit" type="button" style="display:none;">
+              Cancel
+            </button>
+          </div>
+        </div>
+
+        <!-- TODAY'S LISTS (CARD / SHEET VIEW) -->
+        <div class="card lists-card">
+          <div class="section-header">
+            <h3>Aaj ki Lists (<span id="listCountBadge">0</span>)</h3>
+            <div class="view-toggle">
+              <button class="toggle-btn active" id="btnViewCards">Cards</button>
+              <button class="toggle-btn" id="btnViewGrid">Sheet View</button>
+            </div>
+          </div>
+
+          <div id="emptyListsState" class="empty-state">
+            Abhi is date ki koi list add nahi hui hai. Upar numbers daal kar <strong>Save List</strong> dabayein.
+          </div>
+
+          <!-- Card View -->
+          <div id="listsCardContainer" class="lists-cards-wrap"></div>
+
+          <!-- Daily Sheet Matrix View (Exact replica of Daily Sheet) -->
+          <div id="listsGridContainer" class="table-scroll-wrap" style="display:none;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: MONTHLY SHEET ==================== -->
+    <section id="tab-monthly" class="tab-panel">
+      <!-- Month Switcher -->
+      <div class="date-bar card">
+        <button class="nav-arrow" id="btnPrevMonth" aria-label="Previous Month">‹</button>
+        <div class="month-center">
+          <div class="date-display" id="monthlyTitleDisplay">December 2026 OPD</div>
+          <div class="weekday-display" id="monthlyWorkingDaysInfo">0 Working Days</div>
+        </div>
+        <button class="nav-arrow" id="btnNextMonth" aria-label="Next Month">›</button>
+      </div>
+
+      <!-- Monthly KPI Totals -->
+      <div class="monthly-kpi-strip">
+        <div class="mkpi"><span>Vacutainer</span><strong id="mTotalVac">0</strong></div>
+        <div class="mkpi"><span>Patients</span><strong id="mTotalPt">0</strong></div>
+        <div class="mkpi"><span>E + H</span><strong id="mTotalEH">0</strong></div>
+        <div class="mkpi"><span>R + F + G</span><strong id="mTotalRFG">0</strong></div>
+      </div>
+
+      <!-- Export & Sync Actions -->
+      <div class="export-bar">
+        <button class="btn btn-excel" id="btnExportExcel">
+          📗 Excel (.xlsx)
+        </button>
+        <button class="btn btn-pdf" id="btnExportPDF">
+          📕 PDF Report
+        </button>
+        <button class="btn btn-sheet" id="btnSyncGoogleSheet">
+          ☁️ Sync Sheet
+        </button>
+      </div>
+
+      <!-- Full Monthly Register Table -->
+      <div class="card monthly-table-card">
+        <div class="table-hint">Kisi bhi date par tap karke us din ka data edit karein →</div>
+        <div class="table-scroll-wrap">
+          <table class="monthly-table" id="monthlyTable">
+            <thead>
+              <tr>
+                <th class="sticky-col">Date</th>
+                <th>S</th>
+                <th>E</th>
+                <th>R</th>
+                <th>F</th>
+                <th>G</th>
+                <th>H</th>
+                <th>P</th>
+                <th>Total Vacutainer</th>
+                <th>Total Patient</th>
+                <th>E+H</th>
+                <th>R+F+G</th>
+              </tr>
+            </thead>
+            <tbody id="monthlyTableBody"></tbody>
+            <tfoot id="monthlyTableFoot"></tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: SETTINGS & SYNC ==================== -->
+    <section id="tab-settings" class="tab-panel">
+      <!-- Lab Title Settings -->
+      <div class="card settings-card">
+        <h3>🏥 Register Header Settings</h3>
+        <div class="form-group">
+          <label for="setLabName">Lab / Hospital Title (PDF & Excel Header)</label>
+          <input type="text" id="setLabName" placeholder="e.g. NCI AIIMS - Core Lab OPD" />
+        </div>
+        <div class="form-group">
+          <label for="setSuffix">Monthly Sheet Suffix (e.g. OPD)</label>
+          <input type="text" id="setSuffix" placeholder="OPD" />
+        </div>
+        <button class="btn btn-primary" id="btnSaveGeneralSettings">Save Header Settings</button>
+      </div>
+
+      <!-- Firebase Cloud Sync -->
+      <div class="card settings-card">
+        <h3>🔥 Firebase Cloud Sync (Real-time)</h3>
+        <p class="help-text">
+          Phone aur Laptop dono par same data live sync rakhne ke liye apna Firebase config paste karein (ya <code>firebase-config.js</code> file mein daalein).
+        </p>
+        <div class="form-group">
+          <label for="setRoomId">Lab Room / Collection ID</label>
+          <input type="text" id="setRoomId" placeholder="opd-lab-register" />
+        </div>
+        <div class="form-group">
+          <label for="setFirebaseJson">Firebase Config JSON (Optional if already in firebase-config.js)</label>
+          <textarea id="setFirebaseJson" rows="5" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'></textarea>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btnSaveFirebase">Connect Firebase</button>
+          <button class="btn btn-outline" id="btnPushLocalToCloud">Upload Local to Cloud</button>
+        </div>
+      </div>
+
+      <!-- Google Sheets Direct Sync -->
+      <div class="card settings-card">
+        <h3>📊 Direct Google Sheets Live Sync</h3>
+        <p class="help-text">
+          ZIP ke andar <code>google-apps-script.gs</code> file hai. Use apne Google Sheet &gt; Extensions &gt; Apps Script mein paste karke Web App deploy karein aur URL yahan paste kar dein. Fir ek tap mein aapki Google Sheet update ho jayegi!
+        </p>
+        <div class="form-group">
+          <label for="setSheetUrl">Google Apps Script Web App URL</label>
+          <input type="url" id="setSheetUrl" placeholder="https://script.google.com/macros/s/.../exec" />
+        </div>
+        <div class="checkbox-row">
+          <input type="checkbox" id="setAutoSyncSheet" />
+          <label for="setAutoSyncSheet">Har list save hone par automatic Google Sheet update karein</label>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btnSaveSheetSettings">Save Sheet URL</button>
+          <button class="btn btn-sheet" id="btnTestSheetSync">Sync Current Month Now</button>
+        </div>
+      </div>
+
+      <!-- Backup & Restore -->
+      <div class="card settings-card">
+        <h3>💾 Backup & Restore (Import Dec 2026 Data)</h3>
+        <p class="help-text">
+          ZIP mein <code>december-2026-backup.json</code> file hai — use yahan se Import karke 1-26 December ka data turant load kar sakte hain.
+        </p>
+        <div class="btn-row">
+          <button class="btn btn-outline" id="btnExportJson">⬇️ Download Backup (.json)</button>
+          <label class="btn btn-primary file-btn">
+            ⬆️ Import Backup (.json)
+            <input type="file" id="importJsonInput" accept=".json" hidden />
+          </label>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- BOTTOM NAVIGATION -->
+  <nav class="bottom-nav">
+    <button class="nav-item active" data-tab="tab-daily">
+      <span class="nav-ico">📝</span>
+      <span class="nav-lbl">Daily Entry</span>
+    </button>
+    <button class="nav-item" data-tab="tab-monthly">
+      <span class="nav-ico">📊</span>
+      <span class="nav-lbl">Monthly Sheet</span>
+    </button>
+    <button class="nav-item" data-tab="tab-settings">
+      <span class="nav-ico">⚙️</span>
+      <span class="nav-lbl">Settings</span>
+    </button>
+  </nav>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
