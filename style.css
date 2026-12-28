@@ -329,13 +329,28 @@ body {
   margin-top: 2px;
 }
 
-.c-S { border-top: 3px solid #eab308; }
-.c-E { border-top: 3px solid #9333ea; }
-.c-R { border-top: 3px solid #dc2626; }
-.c-F { border-top: 3px solid #64748b; }
-.c-G { border-top: 3px solid #16a34a; }
-.c-H { border-top: 3px solid #0284c7; }
-.c-P { border-top: 3px solid #db2777; }
+.kpi-box.kpi-edta {
+  background: #faf5ff;
+  border-color: #d8b4fe;
+}
+.kpi-box.kpi-edta .kpi-val { color: #6b21a8; }
+
+.kpi-box.kpi-fluoride {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+.kpi-box.kpi-fluoride .kpi-val { color: #334155; }
+
+/* Real Vacutainer Cap Colors:
+   S = Serum (Yellow), E & H = EDTA / HbA1c (Purple),
+   R, F, G = Fluoride Sugar (Grey), P = PT/INR Citrate (Light Blue) */
+.c-S { border-top: 4px solid #eab308; background: #fefce8; }
+.c-E { border-top: 4px solid #9333ea; background: #faf5ff; }
+.c-H { border-top: 4px solid #9333ea; background: #faf5ff; }
+.c-R { border-top: 4px solid #64748b; background: #f1f5f9; }
+.c-F { border-top: 4px solid #64748b; background: #f1f5f9; }
+.c-G { border-top: 4px solid #64748b; background: #f1f5f9; }
+.c-P { border-top: 4px solid #38bdf8; background: #f0f9ff; }
 
 /* BIG ENTRY FORM */
 .entry-card {
@@ -403,20 +418,30 @@ body {
   letter-spacing: 0.5px;
 }
 
-.f-S { border-color: #facc15; background: #fefce8; }
+.tube-sub {
+  display: block;
+  font-size: 9px;
+  font-weight: 700;
+  opacity: 0.78;
+  letter-spacing: 0.1px;
+  margin-top: -1px;
+}
+
+/* S = Yellow Serum/SST */
+.f-S { border-color: #eab308; background: #fefce8; }
 .f-S label { color: #a16207; }
-.f-E { border-color: #c084fc; background: #faf5ff; }
-.f-E label { color: #7e22ce; }
-.f-R { border-color: #f87171; background: #fef2f2; }
-.f-R label { color: #b91c1c; }
-.f-P { border-color: #f472b6; background: #fdf2f8; }
-.f-P label { color: #be185d; }
-.f-H { border-color: #38bdf8; background: #f0f9ff; }
-.f-H label { color: #0369a1; }
-.f-F { border-color: #94a3b8; background: #f8fafc; }
-.f-F label { color: #334155; }
-.f-G { border-color: #4ade80; background: #f0fdf4; }
-.f-G label { color: #15803d; }
+
+/* E (EDTA) & H (HbA1c) = Purple Lavender EDTA Tube */
+.f-E, .f-H { border-color: #a855f7; background: #f3e8ff; }
+.f-E label, .f-H label { color: #6b21a8; }
+
+/* R (Random), F (Fasting), G (PP) = Grey Fluoride Tube */
+.f-R, .f-F, .f-G { border-color: #64748b; background: #e2e8f0; }
+.f-R label, .f-F label, .f-G label { color: #334155; }
+
+/* P (PT/INR) = Light Blue Sodium Citrate Tube */
+.f-P { border-color: #38bdf8; background: #e0f2fe; }
+.f-P label { color: #0369a1; }
 
 .f-action {
   display: flex;

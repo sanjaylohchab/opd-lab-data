@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>OPD Lab Sample Register</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=3" />
   <!-- ExcelJS for styled .xlsx export with real formulas & alternating grey/white rows -->
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <!-- jsPDF + AutoTable for crisp 1-page A4 PDF export -->
@@ -17,7 +17,7 @@
   <!-- Firebase v10 Compat SDK -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-  <script src="firebase-config.js?v=2"></script>
+  <script src="firebase-config.js?v=3"></script>
 </head>
 <body>
   <!-- TOP HEADER -->
@@ -87,12 +87,12 @@
               <label for="dayPatientInput" class="kpi-label">Total Patient ✎</label>
               <input type="number" inputmode="numeric" pattern="[0-9]*" id="dayPatientInput" class="patient-input" placeholder="0" min="0" />
             </div>
-            <div class="kpi-box">
-              <span class="kpi-label">E + H</span>
+            <div class="kpi-box kpi-edta">
+              <span class="kpi-label">E + H (EDTA)</span>
               <span class="kpi-val" id="dayTotalEH">0</span>
             </div>
-            <div class="kpi-box">
-              <span class="kpi-label">R + F + G</span>
+            <div class="kpi-box kpi-fluoride">
+              <span class="kpi-label">R + F + G (Fluoride)</span>
               <span class="kpi-val" id="dayTotalRFG">0</span>
             </div>
           </div>
@@ -123,31 +123,31 @@
 
           <div class="tube-inputs-grid">
             <div class="tube-field f-S">
-              <label for="inS">S</label>
+              <label for="inS">S <span class="tube-sub">Serum</span></label>
               <input type="number" inputmode="numeric" pattern="[0-9]*" id="inS" class="big-num-input" placeholder="0" min="0" />
             </div>
             <div class="tube-field f-E">
-              <label for="inE">E</label>
+              <label for="inE">E <span class="tube-sub">EDTA</span></label>
               <input type="number" inputmode="numeric" pattern="[0-9]*" id="inE" class="big-num-input" placeholder="0" min="0" />
             </div>
             <div class="tube-field f-R">
-              <label for="inR">R</label>
+              <label for="inR">R <span class="tube-sub">Random</span></label>
               <input type="number" inputmode="numeric" pattern="[0-9]*" id="inR" class="big-num-input" placeholder="0" min="0" />
             </div>
             <div class="tube-field f-P">
-              <label for="inP">P</label>
+              <label for="inP">P <span class="tube-sub">PT/INR</span></label>
               <input type="number" inputmode="numeric" pattern="[0-9]*" id="inP" class="big-num-input" placeholder="0" min="0" />
             </div>
             <div class="tube-field f-H">
-              <label for="inH">H</label>
+              <label for="inH">H <span class="tube-sub">HbA1c</span></label>
               <input type="number" inputmode="numeric" pattern="[0-9]*" id="inH" class="big-num-input" placeholder="0" min="0" />
             </div>
             <div class="tube-field f-F">
-              <label for="inF">F</label>
+              <label for="inF">F <span class="tube-sub">Fasting</span></label>
               <input type="number" inputmode="numeric" pattern="[0-9]*" id="inF" class="big-num-input" placeholder="0" min="0" />
             </div>
             <div class="tube-field f-G">
-              <label for="inG">G</label>
+              <label for="inG">G <span class="tube-sub">PP</span></label>
               <input type="number" inputmode="numeric" pattern="[0-9]*" id="inG" class="big-num-input" placeholder="0" min="0" />
             </div>
             <div class="tube-field f-action">
@@ -339,7 +339,7 @@
         <label class="option-switch-card">
           <div class="opt-info">
             <strong>E + H Column</strong>
-            <span>EDTA + Heparin combined total</span>
+            <span>EDTA + HbA1c (Purple EDTA tube total)</span>
           </div>
           <input type="checkbox" id="optIncludeEH" class="toggle-check" checked />
         </label>
@@ -347,7 +347,7 @@
         <label class="option-switch-card">
           <div class="opt-info">
             <strong>R + F + G Column</strong>
-            <span>R + Fluoride + G combined total</span>
+            <span>Random + Fasting + PP (Grey Fluoride tube total)</span>
           </div>
           <input type="checkbox" id="optIncludeRFG" class="toggle-check" checked />
         </label>
@@ -387,6 +387,6 @@
   <!-- TOAST -->
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
