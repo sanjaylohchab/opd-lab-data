@@ -1,19 +1,11 @@
-// ============================================================
-// FIREBASE CONFIGURATION
-// Apne Firebase Console > Project Settings > Web App se
-// firebaseConfig copy karke neeche paste karein.
-// (Agar abhi empty chhodenge, to app Local/Offline mode mein
-// turant chalega — aur aap Settings tab se bhi paste kar sakte hain!)
-// ============================================================
-
 window.APP_FIREBASE_CONFIG = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
+  apiKey: "AIzaSyCGk2cEN8c0dm_Rs3z1Qk_ra2keGPt1XXM",
+  authDomain: "opd-lab-register.firebaseapp.com",
+  projectId: "opd-lab-register",
+  storageBucket: "opd-lab-register.firebasestorage.app",
+  messagingSenderId: "6273342313",
+  appId: "1:6273342313:web:dc8acda033bb9bb81a3bf8",
+  measurementId: "G-4RX88CT6QH"
 };
 
-// Default collection/room ID (same Room ID rakhne par phone aur laptop dono sync rahenge)
 window.DEFAULT_LAB_ROOM = "opd-lab-register";
