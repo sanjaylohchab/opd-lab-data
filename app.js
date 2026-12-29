@@ -77,6 +77,7 @@
   let activeExportType = "pdf";
   let highestDayISO = null;
   let outreachDirty = false;
+  let ptDebounce = null;
 
   // Firebase Handles
   let db = null;
@@ -252,9 +253,11 @@
 
       if (!settings.opds.nci.sheetWebhookUrl && window.DEFAULT_SHEET_WEBHOOK_URL) {
         settings.opds.nci.sheetWebhookUrl = window.DEFAULT_SHEET_WEBHOOK_URL;
+        settings.opds.nci.autoSyncSheet = true;
       }
       if (!settings.opds.outreach.sheetWebhookUrl && window.DEFAULT_OUTREACH_SHEET_WEBHOOK_URL) {
         settings.opds.outreach.sheetWebhookUrl = window.DEFAULT_OUTREACH_SHEET_WEBHOOK_URL;
+        settings.opds.outreach.autoSyncSheet = true;
       }
 
       activeOpd = settings.activeOpd === "outreach" ? "outreach" : "nci";
@@ -286,10 +289,20 @@
     if (meta) meta.setAttribute("content", OPD_META[activeOpd].themeColor);
   }
 
+  function resetFormBoxes() {
+    clearTimeout(ptDebounce);
+    DAILY_ORDER.forEach((k) => {
+      const el = document.getElementById("in" + k);
+      if (el) el.value = "";
+    });
+    updateLiveListTotal();
+  }
+
   function switchOpd(newOpd) {
     if (newOpd !== "nci" && newOpd !== "outreach") return;
     if (newOpd === activeOpd) return;
 
+    resetFormBoxes();
     activeOpd = newOpd;
     editingListId = null;
     outreachDirty = false;
@@ -1439,6 +1452,8 @@
     // Keep clean separate tab names even on shared Google Sheet
     const payload = {
       title: data.title,
+      opd: activeOpd,
+      themeColor: OPD_META[activeOpd].themeColor,
       ym: activeOpd === "outreach" ? `${data.ym} Outreach` : data.ym,
       monthlyRows: data.rows.map(({ mistakes, dayNum, ...clean }) => clean),
       grand: data.grand,
@@ -1468,7 +1483,9 @@
     const opdLabel = OPD_META[activeOpd].label;
     const opdSet = getActiveOpdSettings();
 
-    document.getElementById("headerTitle").textContent = settings.labName || "OPD Sample Register";
+    const baseLab = (settings.labName || "OPD Sample Register").trim();
+    document.getElementById("headerTitle").textContent =
+      baseLab === "OPD Sample Register" ? `${opdLabel} Register` : `${baseLab} • ${opdLabel}`;
     document.getElementById("settingsOpdName").textContent = opdLabel;
     document.getElementById("lblSuffixOpd").textContent = opdLabel;
     document.getElementById("lblRoomOpd").textContent = opdLabel;
@@ -1606,12 +1623,14 @@
 
     // Daily Date Navigation
     document.getElementById("btnPrevDay").addEventListener("click", () => {
+      resetFormBoxes();
       currentDate = shiftDate(currentDate, -1);
       editingListId = null;
       outreachDirty = false;
       renderDailyView();
     });
     document.getElementById("btnNextDay").addEventListener("click", () => {
+      resetFormBoxes();
       currentDate = shiftDate(currentDate, 1);
       editingListId = null;
       outreachDirty = false;
@@ -1660,12 +1679,14 @@
     });
 
     // Total Patient live save
-    let ptDebounce = null;
     document.getElementById("dayPatientInput").addEventListener("input", (e) => {
       const val = num(e.target.value);
       clearTimeout(ptDebounce);
+      const targetOpd = activeOpd;
+      const targetDate = currentDate;
       ptDebounce = setTimeout(() => {
-        const dayObj = getOrInitDay(currentDate);
+        if (activeOpd !== targetOpd || currentDate !== targetDate) return;
+        const dayObj = getOrInitDay(targetDate, targetOpd);
         dayObj.status = "working";
         dayObj.patients = val;
         persistDay(dayObj, true);

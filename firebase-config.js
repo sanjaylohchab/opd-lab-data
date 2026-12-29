@@ -1,7 +1,7 @@
 // ============================================================
-// FIREBASE & GOOGLE SHEETS CONFIGURATION (Pre-configured)
-// NCI OPD aur OUTREACH OPD dono isi Firebase project par
-// alag-alag collection mein live sync honge — koi mix-up nahi!
+// FIREBASE & GOOGLE SHEETS CONFIGURATION (v5 — Pre-configured)
+// Dono OPDs (NCI OPD & OUTREACH OPD) alag-alag Firebase rooms
+// aur aapki Google Sheet mein alag-alag tabs par sync hongi!
 // ============================================================
 
 window.APP_FIREBASE_CONFIG = {
@@ -14,14 +14,12 @@ window.APP_FIREBASE_CONFIG = {
   measurementId: "G-4RX88CT6QH"
 };
 
-// NCI OPD existing room (aapka December 2026 data isi mein safe hai)
+// Separate Firebase rooms (data kabhi mix nahi hoga)
 window.DEFAULT_LAB_ROOM = "opd-lab-register";
-
-// Outreach OPD separate room
 window.DEFAULT_OUTREACH_ROOM = "opd-lab-register-outreach";
 
-// NCI OPD Google Sheets Webhook URL
+// Google Sheets Webhook URL (Dono OPDs same Google Sheet mein ALAG-ALAG tabs banayengi:
+// "December 2026 NCI OPD" aur "December 2026 OUTREACH OPD")
+// Agar baad mein Outreach ke liye koi dusri Google Sheet lagani ho, to Settings mein URL badal sakte hain.
 window.DEFAULT_SHEET_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbxajk3XH6kne_25zfnuhmPGZUHg178XAHzioUNSqgqVT6jR_lV3hC8tqW0Awr8pxxtaZQ/exec";
-
-// Outreach OPD Google Sheets Webhook URL (blank chhodne par Settings se apni alag ya same Sheet URL daal sakte hain)
-window.DEFAULT_OUTREACH_SHEET_WEBHOOK_URL = "";
+window.DEFAULT_OUTREACH_SHEET_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbxajk3XH6kne_25zfnuhmPGZUHg178XAHzioUNSqgqVT6jR_lV3hC8tqW0Awr8pxxtaZQ/exec";
