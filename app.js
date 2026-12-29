@@ -1,23 +1,40 @@
 // ============================================================
-// OPD LAB SAMPLE REGISTER v4 — NCI OPD + OUTREACH OPD
-// - Top-bar compact switcher: NCI OPD (Multi-List) | OUTREACH OPD (Single Evening Entry)
-// - Completely separate Firebase Rooms, Local Storage & Settings per OPD
-// - Preserves 100% of existing NCI OPD December 2026 Firebase data
-// - App-Only Daily Average & Highest Day Card (NEVER exported to PDF/Excel/Sheet)
-// - Smart Mistake Alerts (Daily + Monthly) with 1-tap fix jump
-// - Real Vacutainer Colors, Sticky Table Headers/Date/Total, Export Options + WhatsApp Share
+// OPD LAB SAMPLE REGISTER v6 — ONE-HAND FAST ENTRY EDITION
+// New in v6:
+// 1. Entry Screen Order: Row 1 (S, E, H, P) | Row 2 (R, F, G, Clear)
+//    (Excel, PDF, Monthly Table & Google Sheets stay 100% UNCHANGED!)
+// 2. Auto-Hiding Top Header + Slim 1-Line Sticky Entry Bar
+//    (Shows Firebase Live dot, NCI/OUT tag, List #, List Total & Day Total)
+// 3. Native iOS-Style Docked Bottom Fast Keypad with Next -> & Save
+//    (Only opens when typing; auto-scrolls all 7 boxes cleanly above keypad)
+// 4. 1-Tap Switch between Fast App Keypad & Phone System Keyboard anytime!
 // ============================================================
 
 (function () {
-  const DAILY_ORDER = ["S", "E", "R", "P", "H", "F", "G"];
+  // ENTRY_ORDER: App UI fast entry order (S, E, H, P on Row 1; R, F, G on Row 2)
+  const ENTRY_ORDER = ["S", "E", "H", "P", "R", "F", "G"];
+  // DAILY_SHEET_ORDER: Kept identical to user's existing Daily Excel & Google Sheet!
+  const DAILY_SHEET_ORDER = ["S", "E", "R", "P", "H", "F", "G"];
+  // MONTHLY_ORDER: Kept identical to user's existing Monthly Excel, PDF & Google Sheet!
   const MONTHLY_ORDER = ["S", "E", "R", "F", "G", "H", "P"];
+
+  const FIELD_META = {
+    S: { label: "S • Serum", color: "#eab308", id: "inS" },
+    E: { label: "E • EDTA", color: "#a855f7", id: "inE" },
+    H: { label: "H • HbA1c", color: "#a855f7", id: "inH" },
+    P: { label: "P • PT/INR", color: "#38bdf8", id: "inP" },
+    R: { label: "R • Random Sugar", color: "#64748b", id: "inR" },
+    F: { label: "F • Fasting Sugar", color: "#64748b", id: "inF" },
+    G: { label: "G • PP Sugar", color: "#64748b", id: "inG" },
+    patient: { label: "Total Patient", color: "#2563eb", id: "dayPatientInput" }
+  };
+
   const MONTH_NAMES = [
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December"
   ];
   const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-  // Separate localStorage keys per OPD (NCI keeps exact v1 key for zero data loss!)
   const LS_DATA_KEYS = {
     nci: "opd_lab_days_v1",
     outreach: "opd_lab_days_outreach_v1"
@@ -28,6 +45,7 @@
   const OPD_META = {
     nci: {
       label: "NCI OPD",
+      shortTag: "NCI",
       icon: "🏥",
       themeColor: "#0f766e",
       defaultRoom: window.DEFAULT_LAB_ROOM || "opd-lab-register",
@@ -36,6 +54,7 @@
     },
     outreach: {
       label: "OUTREACH OPD",
+      shortTag: "OUT",
       icon: "🚐",
       themeColor: "#1d4ed8",
       defaultRoom: window.DEFAULT_OUTREACH_ROOM || "opd-lab-register-outreach",
@@ -46,7 +65,7 @@
 
   // App State
   let stores = { nci: {}, outreach: {} };
-  let activeOpd = "nci"; // 'nci' | 'outreach'
+  let activeOpd = "nci";
 
   let settings = {
     activeOpd: "nci",
@@ -54,6 +73,7 @@
     firebaseConfigJson: "",
     exportIncludeEH: true,
     exportIncludeRFG: true,
+    useCustomKeypad: true,
     opds: {
       nci: {
         registerSuffix: OPD_META.nci.defaultSuffix,
@@ -78,6 +98,11 @@
   let highestDayISO = null;
   let outreachDirty = false;
   let ptDebounce = null;
+  let activeTabId = "tab-daily";
+
+  // Custom Keypad State
+  let keypadOpen = false;
+  let activeKpField = null; // 'S'|'E'|'H'|'P'|'R'|'F'|'G'|'patient'|null
 
   // Firebase Handles
   let db = null;
@@ -85,13 +110,8 @@
   let firebaseConnected = false;
 
   // ==================== HELPERS ====================
-  function getActiveStore() {
-    return stores[activeOpd];
-  }
-
-  function getActiveOpdSettings() {
-    return settings.opds[activeOpd];
-  }
+  function getActiveStore() { return stores[activeOpd]; }
+  function getActiveOpdSettings() { return settings.opds[activeOpd]; }
 
   function getTodayISO() {
     const d = new Date();
@@ -138,7 +158,8 @@
   }
 
   function num(val) {
-    const n = parseInt(val, 10);
+    const clean = String(val || "").replace(/[^0-9]/g, "");
+    const n = parseInt(clean, 10);
     return isNaN(n) || n < 0 ? 0 : n;
   }
 
@@ -154,7 +175,7 @@
     el.textContent = msg;
     el.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2300);
   }
 
   function getOrInitDay(iso, opdKey = activeOpd) {
@@ -186,6 +207,216 @@
     const rfg = t.R + t.F + t.G;
     const patients = dayObj ? num(dayObj.patients) : 0;
     return { ...t, vacutainer, patients, eh, rfg };
+  }
+
+  // ==================== SLIM MINI-BAR VISIBILITY ====================
+  function updateMiniStickyBar() {
+    const bar = document.getElementById("miniStickyBar");
+    const hdr = document.getElementById("appHeader");
+    if (!bar || !hdr) return;
+
+    const headerRect = hdr.getBoundingClientRect();
+    const headerScrolledOut = headerRect.bottom <= 10;
+    const shouldShow = (activeTabId === "tab-daily" && (headerScrolledOut || keypadOpen)) || headerScrolledOut;
+    bar.classList.toggle("visible", shouldShow);
+  }
+
+  function refreshMiniBarNumbers() {
+    const dayObj = getOrInitDay(currentDate);
+    const totals = computeDayTotals(dayObj);
+    const liveSum = ENTRY_ORDER.reduce((acc, k) => acc + num(document.getElementById("in" + k).value), 0);
+
+    document.getElementById("miniOpdTag").textContent = OPD_META[activeOpd].shortTag;
+    if (activeOpd === "outreach") {
+      document.getElementById("miniListLabel").textContent = formatDisplayDate(currentDate);
+      document.getElementById("miniListTotal").textContent = liveSum;
+      document.getElementById("miniDayTotal").textContent = totals.vacutainer;
+    } else {
+      const badgeTxt = document.getElementById("formListBadge").textContent || "List #1";
+      document.getElementById("miniListLabel").textContent = badgeTxt;
+      document.getElementById("miniListTotal").textContent = liveSum;
+      document.getElementById("miniDayTotal").textContent = totals.vacutainer;
+    }
+  }
+
+  // ==================== FAST APP KEYPAD ENGINE ====================
+  function applyKeypadInputAttributes() {
+    const useCustom = settings.useCustomKeypad !== false;
+    document.querySelectorAll(".kp-target").forEach((inp) => {
+      if (useCustom) {
+        inp.setAttribute("readonly", "readonly");
+        inp.setAttribute("inputmode", "none");
+      } else {
+        inp.removeAttribute("readonly");
+        inp.setAttribute("inputmode", "numeric");
+      }
+    });
+    const chk = document.getElementById("setUseCustomKeypad");
+    if (chk) chk.checked = useCustom;
+  }
+
+  function highlightActiveField(fieldKey) {
+    document.querySelectorAll(".tube-field").forEach((box) => {
+      box.classList.toggle("kp-active-box", box.dataset.fieldBox === fieldKey);
+    });
+    document.querySelectorAll(".kp-target").forEach((inp) => {
+      inp.classList.toggle("kp-active-input", inp.dataset.kpField === fieldKey);
+    });
+
+    const meta = FIELD_META[fieldKey];
+    if (meta) {
+      document.getElementById("kpActiveLabel").textContent = meta.label;
+      document.getElementById("kpActiveDot").style.background = meta.color;
+    }
+
+    const saveBtn = document.getElementById("kpSaveBtn");
+    if (fieldKey === "patient") {
+      saveBtn.textContent = "✓ Done";
+    } else if (activeOpd === "outreach") {
+      saveBtn.textContent = "✓ Save Day";
+    } else if (editingListId) {
+      saveBtn.textContent = "✓ Update";
+    } else {
+      saveBtn.textContent = "✓ Save List";
+    }
+  }
+
+  function scrollEntryCardAboveKeypad(fieldKey) {
+    setTimeout(() => {
+      if (fieldKey === "patient") {
+        const box = document.getElementById("kpiPatientBox");
+        if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+      const card = document.getElementById("entryFormCard");
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      const targetTop = 48; // sits right below the 40px slim mini-bar!
+      const delta = rect.top - targetTop;
+      if (Math.abs(delta) > 12) {
+        window.scrollBy({ top: delta, behavior: "smooth" });
+      }
+    }, 45);
+  }
+
+  function openFastKeypad(fieldKey) {
+    if (settings.useCustomKeypad === false) return;
+    activeKpField = fieldKey;
+    keypadOpen = true;
+    document.body.classList.add("keypad-open");
+    const kp = document.getElementById("fastKeypad");
+    kp.classList.add("open");
+    kp.setAttribute("aria-hidden", "false");
+    highlightActiveField(fieldKey);
+    updateMiniStickyBar();
+    scrollEntryCardAboveKeypad(fieldKey);
+  }
+
+  function closeFastKeypad() {
+    keypadOpen = false;
+    activeKpField = null;
+    document.body.classList.remove("keypad-open");
+    const kp = document.getElementById("fastKeypad");
+    kp.classList.remove("open");
+    kp.setAttribute("aria-hidden", "true");
+    document.querySelectorAll(".tube-field").forEach((b) => b.classList.remove("kp-active-box"));
+    document.querySelectorAll(".kp-target").forEach((i) => i.classList.remove("kp-active-input"));
+    updateMiniStickyBar();
+  }
+
+  function getActiveFieldInput() {
+    if (!activeKpField || !FIELD_META[activeKpField]) return null;
+    return document.getElementById(FIELD_META[activeKpField].id);
+  }
+
+  function triggerFieldValueChanged(fieldKey, valStr) {
+    if (fieldKey === "patient") {
+      schedulePatientSave(num(valStr));
+      return;
+    }
+    if (activeOpd === "outreach") {
+      outreachDirty = true;
+      const savedTag = document.getElementById("outreachSavedTag");
+      savedTag.textContent = "Unsaved";
+      savedTag.className = "saved-tag unsaved";
+      savedTag.style.display = "inline-block";
+      document.getElementById("btnSaveList").textContent = "✓ Save Evening Entry";
+    }
+    updateLiveListTotal();
+  }
+
+  function handleKeypadPress(key) {
+    if (!activeKpField) return;
+    const inp = getActiveFieldInput();
+    if (!inp) return;
+
+    if (/^[0-9]$/.test(key)) {
+      let cur = String(inp.value || "").replace(/[^0-9]/g, "");
+      if (cur === "0") cur = "";
+      if (cur.length >= 4) return;
+      cur += key;
+      inp.value = cur;
+      triggerFieldValueChanged(activeKpField, cur);
+      return;
+    }
+
+    if (key === "back") {
+      let cur = String(inp.value || "").replace(/[^0-9]/g, "");
+      cur = cur.slice(0, -1);
+      inp.value = cur;
+      triggerFieldValueChanged(activeKpField, cur);
+      return;
+    }
+
+    if (key === "clear") {
+      inp.value = "";
+      triggerFieldValueChanged(activeKpField, "");
+      return;
+    }
+
+    if (key === "next") {
+      if (activeKpField === "patient") {
+        openFastKeypad("S");
+        return;
+      }
+      const idx = ENTRY_ORDER.indexOf(activeKpField);
+      if (idx >= 0 && idx < ENTRY_ORDER.length - 1) {
+        activeKpField = ENTRY_ORDER[idx + 1];
+        highlightActiveField(activeKpField);
+      } else {
+        // On last tube 'G': in Outreach jump to Total Patient if empty, else loop to S with hint
+        if (activeOpd === "outreach" && num(document.getElementById("dayPatientInput").value) === 0) {
+          openFastKeypad("patient");
+          showToast("Ab Total Patient daal kar Save karein");
+        } else {
+          showToast("Last box (G) — neeche Save dabayein!");
+        }
+      }
+      return;
+    }
+
+    if (key === "prev") {
+      if (activeKpField === "patient") {
+        openFastKeypad("G");
+        return;
+      }
+      const idx = ENTRY_ORDER.indexOf(activeKpField);
+      if (idx > 0) {
+        activeKpField = ENTRY_ORDER[idx - 1];
+        highlightActiveField(activeKpField);
+      }
+      return;
+    }
+
+    if (key === "save") {
+      if (activeKpField === "patient") {
+        savePatientImmediate(num(inp.value));
+        closeFastKeypad();
+        showToast("Total Patient saved!");
+      } else {
+        saveCurrentList(true);
+      }
+    }
   }
 
   // ==================== MISTAKE CHECK ENGINE ====================
@@ -237,7 +468,6 @@
           }
         };
       } else {
-        // Migrate smoothly from v1-v3 settings if present
         const legacy = localStorage.getItem(LS_LEGACY_SETTINGS_KEY);
         if (legacy) {
           const lp = JSON.parse(legacy) || {};
@@ -249,6 +479,10 @@
           if (lp.sheetWebhookUrl) settings.opds.nci.sheetWebhookUrl = lp.sheetWebhookUrl;
           if (typeof lp.autoSyncSheet === "boolean") settings.opds.nci.autoSyncSheet = lp.autoSyncSheet;
         }
+      }
+
+      if (typeof settings.useCustomKeypad !== "boolean") {
+        settings.useCustomKeypad = true;
       }
 
       if (!settings.opds.nci.sheetWebhookUrl && window.DEFAULT_SHEET_WEBHOOK_URL) {
@@ -291,7 +525,7 @@
 
   function resetFormBoxes() {
     clearTimeout(ptDebounce);
-    DAILY_ORDER.forEach((k) => {
+    ENTRY_ORDER.forEach((k) => {
       const el = document.getElementById("in" + k);
       if (el) el.value = "";
     });
@@ -302,6 +536,7 @@
     if (newOpd !== "nci" && newOpd !== "outreach") return;
     if (newOpd === activeOpd) return;
 
+    closeFastKeypad();
     resetFormBoxes();
     activeOpd = newOpd;
     editingListId = null;
@@ -314,12 +549,14 @@
     showToast(`Switched to ${OPD_META[activeOpd].label}`);
   }
 
-  // ==================== FIREBASE REAL-TIME SYNC (BOTH OPDs SEPARATELY) ====================
+  // ==================== FIREBASE REAL-TIME SYNC ====================
   function updateSyncBadge(mode, label) {
-    const dot = document.querySelector("#syncStatusBadge .dot");
+    const mainDot = document.getElementById("mainSyncDot");
+    const miniDot = document.getElementById("miniSyncDot");
     const txt = document.getElementById("syncStatusText");
-    dot.className = "dot " + mode;
-    txt.textContent = label;
+    if (mainDot) mainDot.className = "dot " + mode;
+    if (miniDot) miniDot.className = "dot " + mode;
+    if (txt) txt.textContent = label;
   }
 
   function getEffectiveFirebaseConfig() {
@@ -416,6 +653,31 @@
     }
   }
 
+  function savePatientImmediate(val) {
+    clearTimeout(ptDebounce);
+    const dayObj = getOrInitDay(currentDate, activeOpd);
+    dayObj.status = "working";
+    dayObj.patients = val;
+    persistDay(dayObj, true);
+    renderDailyView();
+    renderMonthlyView();
+  }
+
+  function schedulePatientSave(val) {
+    clearTimeout(ptDebounce);
+    const targetOpd = activeOpd;
+    const targetDate = currentDate;
+    ptDebounce = setTimeout(() => {
+      if (activeOpd !== targetOpd || currentDate !== targetDate) return;
+      const dayObj = getOrInitDay(targetDate, targetOpd);
+      dayObj.status = "working";
+      dayObj.patients = val;
+      persistDay(dayObj, true);
+      renderDailyView();
+      renderMonthlyView();
+    }, 350);
+  }
+
   // ==================== DAILY VIEW RENDERING ====================
   function renderDailyView() {
     const dt = parseISO(currentDate);
@@ -438,11 +700,13 @@
 
     if (isOff) {
       alertEl.style.display = "none";
+      closeFastKeypad();
       const lbl = dayObj.status === "sunday" ? "Sunday" : (dayObj.offLabel || "OFF");
       document.getElementById("offBannerTitle").textContent = lbl;
       document.getElementById("offBannerLabelText").textContent = lbl;
       document.getElementById("offLabelEditWrap").style.display = dayObj.status === "off" ? "flex" : "none";
       document.getElementById("customOffLabel").value = dayObj.offLabel || "OFF";
+      refreshMiniBarNumbers();
       return;
     }
 
@@ -452,7 +716,7 @@
     document.getElementById("dayTotalRFG").textContent = totals.rfg;
 
     const ptInput = document.getElementById("dayPatientInput");
-    if (document.activeElement !== ptInput) {
+    if (document.activeElement !== ptInput && activeKpField !== "patient") {
       ptInput.value = dayObj.patients ? dayObj.patients : "";
     }
 
@@ -478,21 +742,19 @@
     const savedTag = document.getElementById("outreachSavedTag");
 
     if (activeOpd === "outreach") {
-      // OUTREACH MODE: Single Evening Entry (No multiple lists!)
       nciListsSection.style.display = "none";
       document.getElementById("editingTag").style.display = "none";
       document.getElementById("btnCancelEdit").style.display = "none";
-      document.getElementById("formListBadge").textContent = "Evening Sample Count";
+      document.getElementById("formListBadge").textContent = "Evening Count";
       document.getElementById("liveTotalLabel").textContent = "Day Total:";
 
       const hasSaved = totals.vacutainer > 0;
       clearOutreachBtn.style.display = hasSaved || dayObj.patients > 0 ? "inline-flex" : "none";
 
-      // Only pre-fill inputs if user isn't currently typing unsaved edits
       if (!outreachDirty) {
-        DAILY_ORDER.forEach((k) => {
+        ENTRY_ORDER.forEach((k) => {
           const inp = document.getElementById("in" + k);
-          if (document.activeElement !== inp) {
+          if (document.activeElement !== inp && activeKpField !== k) {
             inp.value = totals[k] > 0 ? totals[k] : "";
           }
         });
@@ -513,10 +775,11 @@
         savedTag.style.display = "none";
         document.getElementById("btnSaveList").textContent = "✓ Save Evening Entry";
       }
+      refreshMiniBarNumbers();
       return;
     }
 
-    // NCI OPD MODE: Multi-List Entry
+    // NCI OPD MODE
     nciListsSection.style.display = "block";
     clearOutreachBtn.style.display = "none";
     savedTag.style.display = "none";
@@ -532,6 +795,8 @@
       document.getElementById("editingTag").style.display = "none";
       document.getElementById("btnCancelEdit").style.display = "none";
     }
+
+    refreshMiniBarNumbers();
 
     const emptyEl = document.getElementById("emptyListsState");
     const cardsEl = document.getElementById("listsCardContainer");
@@ -561,11 +826,11 @@
     container.innerHTML = "";
     [...lists].reverse().forEach((lst, revIdx) => {
       const idx = lists.length - revIdx;
-      const lstTotal = DAILY_ORDER.reduce((acc, k) => acc + num(lst[k]), 0);
+      const lstTotal = ENTRY_ORDER.reduce((acc, k) => acc + num(lst[k]), 0);
       const card = document.createElement("div");
       card.className = "saved-list-item";
 
-      const numsHtml = DAILY_ORDER.map((k) => {
+      const numsHtml = ENTRY_ORDER.map((k) => {
         const v = num(lst[k]);
         return `<div class="mini-cell ${v === 0 ? "zero" : ""}"><span>${k}</span><b>${v}</b></div>`;
       }).join("");
@@ -601,7 +866,7 @@
     ths += `<th>Total</th>`;
 
     let rows = "";
-    DAILY_ORDER.forEach((k) => {
+    DAILY_SHEET_ORDER.forEach((k) => {
       let tds = `<td class="sticky-col">${k}</td>`;
       lists.forEach((lst) => {
         const v = num(lst[k]);
@@ -613,7 +878,7 @@
 
     let footTds = `<td class="sticky-col">Total</td>`;
     lists.forEach((lst) => {
-      const lt = DAILY_ORDER.reduce((a, k) => a + num(lst[k]), 0);
+      const lt = DAILY_SHEET_ORDER.reduce((a, k) => a + num(lst[k]), 0);
       footTds += `<td>${lt}</td>`;
     });
     footTds += `<td>${totals.vacutainer}</td>`;
@@ -629,14 +894,15 @@
 
   function updateLiveListTotal() {
     let sum = 0;
-    DAILY_ORDER.forEach((k) => {
+    ENTRY_ORDER.forEach((k) => {
       sum += num(document.getElementById("in" + k).value);
     });
     document.getElementById("liveListTotal").textContent = sum;
+    refreshMiniBarNumbers();
   }
 
   function clearEntryForm() {
-    DAILY_ORDER.forEach((k) => {
+    ENTRY_ORDER.forEach((k) => {
       document.getElementById("in" + k).value = "";
     });
     editingListId = null;
@@ -645,15 +911,20 @@
     }
     updateLiveListTotal();
     renderDailyView();
+    if (keypadOpen) {
+      activeKpField = "S";
+      highlightActiveField("S");
+    }
   }
 
   function resetOutreachDay() {
     if (!confirm("Is date ka Outreach OPD data clear karna hai?")) return;
+    closeFastKeypad();
     const dayObj = getOrInitDay(currentDate);
     dayObj.lists = [];
     dayObj.patients = 0;
     outreachDirty = false;
-    DAILY_ORDER.forEach((k) => {
+    ENTRY_ORDER.forEach((k) => {
       document.getElementById("in" + k).value = "";
     });
     updateLiveListTotal();
@@ -670,7 +941,7 @@
     const lst = dayObj.lists[idx];
     editingListId = listId;
 
-    DAILY_ORDER.forEach((k) => {
+    ENTRY_ORDER.forEach((k) => {
       document.getElementById("in" + k).value = num(lst[k]) || "";
     });
     updateLiveListTotal();
@@ -678,7 +949,14 @@
     document.getElementById("btnSaveList").textContent = `✓ Update List #${idx + 1}`;
     document.getElementById("editingTag").style.display = "inline-block";
     document.getElementById("btnCancelEdit").style.display = "inline-flex";
-    window.scrollTo({ top: 180, behavior: "smooth" });
+    refreshMiniBarNumbers();
+
+    if (settings.useCustomKeypad !== false) {
+      openFastKeypad("S");
+    } else {
+      document.getElementById("entryFormCard").scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById("inS").focus();
+    }
   }
 
   function deleteList(listId) {
@@ -697,10 +975,10 @@
     showToast("List deleted");
   }
 
-  function saveCurrentList() {
+  function saveCurrentList(fromKeypad = false) {
     const vals = {};
     let total = 0;
-    DAILY_ORDER.forEach((k) => {
+    ENTRY_ORDER.forEach((k) => {
       vals[k] = num(document.getElementById("in" + k).value);
       total += vals[k];
     });
@@ -713,7 +991,6 @@
     }
 
     if (activeOpd === "outreach") {
-      // Single Evening Entry for Outreach OPD
       if (total === 0 && dayObj.patients === 0) {
         showToast("Kam se kam 1 number daalein");
         return;
@@ -723,13 +1000,14 @@
         : [];
       outreachDirty = false;
       persistDay(dayObj, true);
+      closeFastKeypad();
       renderDailyView();
       renderMonthlyView();
       showToast(`Outreach saved (${total} tubes)`);
       return;
     }
 
-    // Multi-list save for NCI OPD
+    // NCI OPD Multi-List Save
     if (total === 0) {
       showToast("Kam se kam 1 tube number daalein");
       return;
@@ -754,14 +1032,21 @@
     }
 
     editingListId = null;
-    DAILY_ORDER.forEach((k) => {
+    ENTRY_ORDER.forEach((k) => {
       document.getElementById("in" + k).value = "";
     });
     updateLiveListTotal();
     persistDay(dayObj, true);
     renderDailyView();
     renderMonthlyView();
-    document.getElementById("inS").focus();
+
+    // Ready instantly for the next list!
+    if (fromKeypad && keypadOpen && settings.useCustomKeypad !== false) {
+      activeKpField = "S";
+      highlightActiveField("S");
+    } else if (settings.useCustomKeypad === false) {
+      document.getElementById("inS").focus();
+    }
   }
 
   // ==================== MONTHLY VIEW RENDERING ====================
@@ -820,7 +1105,6 @@
       }
     }
 
-    // Build month-level mistake alerts (app-only!)
     const monthAlerts = [];
     rows.forEach((r) => {
       if (r.type === "working") {
@@ -834,7 +1118,6 @@
             });
           });
         } else if (!r.hasData && lastFilledDayNum > 0 && r.dayNum < lastFilledDayNum) {
-          // Blank working day between filled days (maybe missed entry or holiday?)
           monthAlerts.push({
             iso: r.iso,
             dateLabel: r.dateLabel,
@@ -868,7 +1151,6 @@
     document.getElementById("mTotalEH").textContent = data.grand.eh;
     document.getElementById("mTotalRFG").textContent = data.grand.rfg;
 
-    // Personal App-Only Stats Card
     const ps = data.personalStats;
     document.getElementById("statAvgPt").textContent = data.grand.workingDays > 0 ? ps.avgPatients : "—";
     document.getElementById("statAvgVac").textContent = data.grand.workingDays > 0 ? ps.avgVacutainers : "—";
@@ -882,7 +1164,6 @@
       document.getElementById("statHighMeta").textContent = "No data yet";
     }
 
-    // Monthly Mistake Alerts Box
     const alertsCard = document.getElementById("monthlyAlertsCard");
     const alertsList = document.getElementById("monthlyAlertsList");
     if (data.monthAlerts.length) {
@@ -969,6 +1250,7 @@
 
   // ==================== EXPORT OPTIONS MODAL ====================
   function openExportModal(type) {
+    closeFastKeypad();
     activeExportType = type;
     const title = getMonthTitle(currentMonthYM);
     document.getElementById("exportModalTitle").textContent =
@@ -1033,7 +1315,7 @@
     showToast(`Downloaded: ${filename}`);
   }
 
-  // ==================== EXCEL (.xlsx) EXPORT (NO personal stats / NO mistake icons) ====================
+  // ==================== EXCEL (.xlsx) EXPORT (EXACT ORIGINAL ORDER!) ====================
   async function generateExcel(preferShare = false) {
     if (typeof ExcelJS === "undefined") {
       showToast("Excel library loading, internet check karein");
@@ -1049,14 +1331,8 @@
 
     const headers = ["Date", "S", "E", "R", "F", "G", "H", "P", "Total Vacutainer", "Total Patient"];
     const colWidths = [13, 8, 8, 8, 8, 8, 8, 8, 16, 14];
-    if (opts.includeEH) {
-      headers.push("E+H");
-      colWidths.push(10);
-    }
-    if (opts.includeRFG) {
-      headers.push("R+F+G");
-      colWidths.push(10);
-    }
+    if (opts.includeEH) { headers.push("E+H"); colWidths.push(10); }
+    if (opts.includeRFG) { headers.push("R+F+G"); colWidths.push(10); }
     const totalCols = headers.length;
     const lastColLetter = colToLetter(totalCols);
     const accentArgb = activeOpd === "outreach" ? "FF1D4ED8" : "FF0F766E";
@@ -1175,7 +1451,6 @@
 
     ws.columns = colWidths.map((w) => ({ width: w }));
 
-    // TAB 2: DAILY LISTS BREAKDOWN (Only for NCI OPD which has multiple lists per day)
     if (activeOpd === "nci") {
       const wsDaily = wb.addWorksheet("Daily Lists");
       let curRow = 1;
@@ -1209,7 +1484,7 @@
         ptHdr.alignment = { horizontal: "center" };
 
         const blockStart = curRow;
-        DAILY_ORDER.forEach((tube, tIdx) => {
+        DAILY_SHEET_ORDER.forEach((tube, tIdx) => {
           const rr = wsDaily.getRow(curRow++);
           rr.getCell(1).value = tube;
           rr.getCell(1).font = { bold: true };
@@ -1301,7 +1576,7 @@
     }, 250);
   }
 
-  // ==================== CRISP 1-PAGE A4 PDF EXPORT (NO personal stats / NO mistake icons) ====================
+  // ==================== CRISP 1-PAGE A4 PDF EXPORT (EXACT ORIGINAL ORDER!) ====================
   async function generatePDF(preferShare = false) {
     if (typeof window.jspdf === "undefined") {
       showToast("PDF library loading, internet check karein");
@@ -1422,7 +1697,7 @@
     await shareOrDownloadBlob(blob, filename, "application/pdf", preferShare);
   }
 
-  // ==================== DIRECT GOOGLE SHEETS SYNC ====================
+  // ==================== DIRECT GOOGLE SHEETS SYNC (EXACT ORIGINAL ORDER!) ====================
   async function syncMonthToGoogleSheet(ym, silent = false) {
     const opdSet = getActiveOpdSettings();
     const url = (opdSet.sheetWebhookUrl || "").trim();
@@ -1449,7 +1724,6 @@
       });
     }
 
-    // Keep clean separate tab names even on shared Google Sheet
     const payload = {
       title: data.title,
       opd: activeOpd,
@@ -1499,12 +1773,13 @@
     document.getElementById("setSheetUrl").value = opdSet.sheetWebhookUrl || "";
     document.getElementById("setAutoSyncSheet").checked = !!opdSet.autoSyncSheet;
     document.getElementById("btnQuickSyncSheet").style.display = opdSet.sheetWebhookUrl ? "inline-flex" : "none";
+    applyKeypadInputAttributes();
   }
 
   function exportJsonBackup() {
     const backup = {
       app: "OPD_LAB_REGISTER",
-      version: 4,
+      version: 6,
       opd: activeOpd,
       exportedAt: new Date().toISOString(),
       settings: {
@@ -1587,15 +1862,22 @@
 
   // ==================== NAVIGATION & EVENTS ====================
   function switchTab(tabId) {
+    closeFastKeypad();
+    activeTabId = tabId;
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === tabId));
     document.querySelectorAll(".nav-item").forEach((n) => n.classList.toggle("active", n.dataset.tab === tabId));
     if (tabId === "tab-monthly") {
       currentMonthYM = currentDate.slice(0, 7);
       renderMonthlyView();
     }
+    window.scrollTo({ top: 0, behavior: "instant" });
+    updateMiniStickyBar();
   }
 
   function bindEvents() {
+    // Scroll listener for slim mini sticky bar
+    window.addEventListener("scroll", updateMiniStickyBar, { passive: true });
+
     // Top-bar OPD Switcher
     document.getElementById("btnOpdNci").addEventListener("click", () => switchOpd("nci"));
     document.getElementById("btnOpdOutreach").addEventListener("click", () => switchOpd("outreach"));
@@ -1607,6 +1889,8 @@
 
     // Today Jump
     document.getElementById("btnTodayJump").addEventListener("click", () => {
+      closeFastKeypad();
+      resetFormBoxes();
       currentDate = getTodayISO();
       currentMonthYM = currentDate.slice(0, 7);
       editingListId = null;
@@ -1623,6 +1907,7 @@
 
     // Daily Date Navigation
     document.getElementById("btnPrevDay").addEventListener("click", () => {
+      closeFastKeypad();
       resetFormBoxes();
       currentDate = shiftDate(currentDate, -1);
       editingListId = null;
@@ -1630,6 +1915,7 @@
       renderDailyView();
     });
     document.getElementById("btnNextDay").addEventListener("click", () => {
+      closeFastKeypad();
       resetFormBoxes();
       currentDate = shiftDate(currentDate, 1);
       editingListId = null;
@@ -1638,6 +1924,8 @@
     });
     document.getElementById("dailyDateInput").addEventListener("change", (e) => {
       if (e.target.value) {
+        closeFastKeypad();
+        resetFormBoxes();
         currentDate = e.target.value;
         editingListId = null;
         outreachDirty = false;
@@ -1648,6 +1936,7 @@
     // Day Status Pills
     document.querySelectorAll(".status-pill").forEach((pill) => {
       pill.addEventListener("click", () => {
+        closeFastKeypad();
         const st = pill.dataset.status;
         const dayObj = getOrInitDay(currentDate);
         dayObj.status = st;
@@ -1678,50 +1967,102 @@
       showToast("Label updated");
     });
 
-    // Total Patient live save
-    document.getElementById("dayPatientInput").addEventListener("input", (e) => {
-      const val = num(e.target.value);
-      clearTimeout(ptDebounce);
-      const targetOpd = activeOpd;
-      const targetDate = currentDate;
-      ptDebounce = setTimeout(() => {
-        if (activeOpd !== targetOpd || currentDate !== targetDate) return;
-        const dayObj = getOrInitDay(targetDate, targetOpd);
-        dayObj.status = "working";
-        dayObj.patients = val;
-        persistDay(dayObj, true);
-        renderDailyView();
-        renderMonthlyView();
-      }, 350);
+    // ==================== FAST KEYPAD + PHONE KEYBOARD BINDINGS ====================
+    // Tapping anywhere on a tube box OR input opens Fast Keypad (when enabled)
+    document.querySelectorAll(".tube-field[data-field-box]").forEach((box) => {
+      box.addEventListener("click", (e) => {
+        const fKey = box.dataset.fieldBox;
+        if (settings.useCustomKeypad !== false) {
+          e.preventDefault();
+          openFastKeypad(fKey);
+        } else {
+          document.getElementById(FIELD_META[fKey].id).focus();
+        }
+      });
     });
 
-    // Tube inputs live total + Enter key navigation
-    DAILY_ORDER.forEach((k, idx) => {
+    document.getElementById("dayPatientInput").addEventListener("click", (e) => {
+      if (settings.useCustomKeypad !== false) {
+        e.preventDefault();
+        openFastKeypad("patient");
+      }
+    });
+
+    // Phone Keyboard fallback events (when Fast Keypad is OFF)
+    document.getElementById("dayPatientInput").addEventListener("input", (e) => {
+      e.target.value = String(e.target.value || "").replace(/[^0-9]/g, "");
+      schedulePatientSave(num(e.target.value));
+    });
+
+    ENTRY_ORDER.forEach((k, idx) => {
       const input = document.getElementById("in" + k);
-      input.addEventListener("input", () => {
-        if (activeOpd === "outreach") {
-          outreachDirty = true;
-          const savedTag = document.getElementById("outreachSavedTag");
-          savedTag.textContent = "Unsaved";
-          savedTag.className = "saved-tag unsaved";
-          savedTag.style.display = "inline-block";
-          document.getElementById("btnSaveList").textContent = "✓ Save Evening Entry";
-        }
-        updateLiveListTotal();
+      input.addEventListener("input", (e) => {
+        e.target.value = String(e.target.value || "").replace(/[^0-9]/g, "");
+        triggerFieldValueChanged(k, e.target.value);
       });
       input.addEventListener("keydown", (e) => {
+        if (settings.useCustomKeypad !== false) return; // handled by global physical kb below
         if (e.key === "Enter") {
           e.preventDefault();
-          if (idx < DAILY_ORDER.length - 1) {
-            document.getElementById("in" + DAILY_ORDER[idx + 1]).focus();
+          if (idx < ENTRY_ORDER.length - 1) {
+            document.getElementById("in" + ENTRY_ORDER[idx + 1]).focus();
           } else {
-            saveCurrentList();
+            saveCurrentList(false);
           }
         }
       });
     });
 
-    document.getElementById("btnSaveList").addEventListener("click", saveCurrentList);
+    // Keypad buttons (use pointerdown / click cleanly without double firing)
+    document.querySelectorAll(".kp-key[data-kp]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        handleKeypadPress(btn.dataset.kp);
+      });
+    });
+
+    document.getElementById("btnCloseKeypad").addEventListener("click", closeFastKeypad);
+
+    // 1-Tap switch from Fast Keypad straight to Phone Keyboard
+    document.getElementById("btnSwitchPhoneKb").addEventListener("click", () => {
+      const targetId = activeKpField && FIELD_META[activeKpField] ? FIELD_META[activeKpField].id : "inS";
+      settings.useCustomKeypad = false;
+      saveLocal();
+      closeFastKeypad();
+      applyKeypadInputAttributes();
+      const el = document.getElementById(targetId);
+      if (el) el.focus();
+      showToast("Phone keyboard ON (Settings se wapas badal sakte hain)");
+    });
+
+    // Settings toggle for Fast App Keypad
+    document.getElementById("setUseCustomKeypad").addEventListener("change", (e) => {
+      settings.useCustomKeypad = e.target.checked;
+      saveLocal();
+      if (!settings.useCustomKeypad) closeFastKeypad();
+      applyKeypadInputAttributes();
+      showToast(settings.useCustomKeypad ? "Fast App Keypad ON" : "Phone Keyboard ON");
+    });
+
+    // Physical Laptop Keyboard support when Fast Keypad is open!
+    document.addEventListener("keydown", (e) => {
+      if (!keypadOpen || !activeKpField) return;
+      if (e.key >= "0" && e.key <= "9") {
+        e.preventDefault();
+        handleKeypadPress(e.key);
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        handleKeypadPress("back");
+      } else if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        handleKeypadPress(e.shiftKey ? "prev" : "next");
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeFastKeypad();
+      }
+    });
+
+    document.getElementById("btnSaveList").addEventListener("click", () => saveCurrentList(false));
     document.getElementById("btnClearForm").addEventListener("click", clearEntryForm);
     document.getElementById("btnCancelEdit").addEventListener("click", clearEntryForm);
     document.getElementById("btnClearOutreachDay").addEventListener("click", resetOutreachDay);
@@ -1835,4 +2176,5 @@
   initFirebase();
   renderDailyView();
   renderMonthlyView();
+  updateMiniStickyBar();
 })();

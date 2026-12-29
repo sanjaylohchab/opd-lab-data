@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>OPD Lab Sample Register</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="style.css?v=6" />
   <!-- ExcelJS for styled .xlsx export with real formulas & alternating grey/white rows -->
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <!-- jsPDF + AutoTable for crisp 1-page A4 PDF export -->
@@ -17,18 +17,32 @@
   <!-- Firebase v10 Compat SDK -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-  <script src="firebase-config.js?v=5"></script>
+  <script src="firebase-config.js?v=6"></script>
 </head>
 <body class="mode-nci">
-  <!-- STICKY TOP HEADER + COMPACT OPD SWITCHER -->
-  <header class="app-header">
+  <!-- SLIM FLOATING MINI-BAR (Appears automatically when big header scrolls out of view!) -->
+  <div id="miniStickyBar" class="mini-sticky-bar" aria-live="polite">
+    <div class="mini-bar-left">
+      <span class="dot offline" id="miniSyncDot"></span>
+      <span class="mini-opd-tag" id="miniOpdTag">NCI</span>
+      <span class="mini-list-name" id="miniListLabel">List #1</span>
+    </div>
+    <div class="mini-bar-right">
+      <span class="mini-stat">List: <strong id="miniListTotal">0</strong></span>
+      <span class="mini-sep">|</span>
+      <span class="mini-stat">Day: <strong id="miniDayTotal">0</strong></span>
+    </div>
+  </div>
+
+  <!-- MAIN TOP HEADER (Scrolls away cleanly when you scroll down to enter data!) -->
+  <header class="app-header" id="appHeader">
     <div class="header-top-row">
       <div class="header-left">
-        <div class="brand-icon" id="brandIcon">🧪</div>
+        <div class="brand-icon" id="brandIcon">🏥</div>
         <div>
-          <h1 class="app-title" id="headerTitle">OPD Sample Register</h1>
+          <h1 class="app-title" id="headerTitle">NCI OPD Register</h1>
           <div class="sync-badge" id="syncStatusBadge">
-            <span class="dot offline"></span>
+            <span class="dot offline" id="mainSyncDot"></span>
             <span id="syncStatusText">Local Mode</span>
           </div>
         </div>
@@ -61,8 +75,8 @@
         <button class="nav-arrow" id="btnPrevDay" aria-label="Previous Day">‹</button>
         <div class="date-picker-wrap">
           <input type="date" id="dailyDateInput" class="date-input-hidden" />
-          <div class="date-display" id="dailyDateDisplay">28-12-2026</div>
-          <div class="weekday-display" id="dailyWeekdayDisplay">Monday</div>
+          <div class="date-display" id="dailyDateDisplay">29-12-2026</div>
+          <div class="weekday-display" id="dailyWeekdayDisplay">Tuesday</div>
         </div>
         <button class="nav-arrow" id="btnNextDay" aria-label="Next Day">›</button>
       </div>
@@ -74,7 +88,7 @@
         <button class="status-pill" data-status="off" id="pillOff">OFF / Holiday</button>
       </div>
 
-      <!-- Daily Mistake Alert Banner (only visible when mistake detected) -->
+      <!-- Daily Mistake Alert Banner -->
       <div id="dailyMistakeAlert" class="mistake-banner" style="display:none;"></div>
 
       <!-- OFF / Sunday Notice Banner -->
@@ -100,7 +114,7 @@
             </div>
             <div class="kpi-box kpi-patient" id="kpiPatientBox">
               <label for="dayPatientInput" class="kpi-label">Total Patient ✎</label>
-              <input type="number" inputmode="numeric" pattern="[0-9]*" id="dayPatientInput" class="patient-input" placeholder="0" min="0" />
+              <input type="text" inputmode="numeric" pattern="[0-9]*" id="dayPatientInput" class="patient-input kp-target" data-kp-field="patient" placeholder="0" autocomplete="off" />
             </div>
             <div class="kpi-box kpi-edta">
               <span class="kpi-label">E + H (EDTA)</span>
@@ -112,20 +126,20 @@
             </div>
           </div>
 
-          <!-- Tube Breakdown Chips (Monthly Order: S E R F G H P) -->
+          <!-- Tube Breakdown Chips (Order matches entry: S E H P | R F G) -->
           <div class="tube-summary-strip">
             <div class="tube-chip c-S"><span>S</span><strong id="sumS">0</strong></div>
             <div class="tube-chip c-E"><span>E</span><strong id="sumE">0</strong></div>
+            <div class="tube-chip c-H"><span>H</span><strong id="sumH">0</strong></div>
+            <div class="tube-chip c-P"><span>P</span><strong id="sumP">0</strong></div>
             <div class="tube-chip c-R"><span>R</span><strong id="sumR">0</strong></div>
             <div class="tube-chip c-F"><span>F</span><strong id="sumF">0</strong></div>
             <div class="tube-chip c-G"><span>G</span><strong id="sumG">0</strong></div>
-            <div class="tube-chip c-H"><span>H</span><strong id="sumH">0</strong></div>
-            <div class="tube-chip c-P"><span>P</span><strong id="sumP">0</strong></div>
           </div>
         </div>
 
-        <!-- BIG ENTRY FORM CARD (Adapts automatically: Multi-List in NCI OPD vs Single Evening Count in OUTREACH OPD) -->
-        <div class="card entry-card">
+        <!-- BIG FAST ENTRY FORM CARD (Row 1: S, E, H, P | Row 2: R, F, G, Clear) -->
+        <div class="card entry-card" id="entryFormCard">
           <div class="entry-header">
             <div class="entry-header-badges">
               <span class="list-badge" id="formListBadge">List #1</span>
@@ -138,33 +152,36 @@
           </div>
 
           <div class="tube-inputs-grid">
-            <div class="tube-field f-S">
+            <!-- ROW 1: S (Serum), E (EDTA), H (HbA1c), P (PT/INR) -->
+            <div class="tube-field f-S" data-field-box="S">
               <label for="inS">S <span class="tube-sub">Serum</span></label>
-              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inS" class="big-num-input" placeholder="0" min="0" />
+              <input type="text" inputmode="numeric" pattern="[0-9]*" id="inS" class="big-num-input kp-target" data-kp-field="S" placeholder="0" autocomplete="off" />
             </div>
-            <div class="tube-field f-E">
+            <div class="tube-field f-E" data-field-box="E">
               <label for="inE">E <span class="tube-sub">EDTA</span></label>
-              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inE" class="big-num-input" placeholder="0" min="0" />
+              <input type="text" inputmode="numeric" pattern="[0-9]*" id="inE" class="big-num-input kp-target" data-kp-field="E" placeholder="0" autocomplete="off" />
             </div>
-            <div class="tube-field f-R">
-              <label for="inR">R <span class="tube-sub">Random</span></label>
-              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inR" class="big-num-input" placeholder="0" min="0" />
-            </div>
-            <div class="tube-field f-P">
-              <label for="inP">P <span class="tube-sub">PT/INR</span></label>
-              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inP" class="big-num-input" placeholder="0" min="0" />
-            </div>
-            <div class="tube-field f-H">
+            <div class="tube-field f-H" data-field-box="H">
               <label for="inH">H <span class="tube-sub">HbA1c</span></label>
-              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inH" class="big-num-input" placeholder="0" min="0" />
+              <input type="text" inputmode="numeric" pattern="[0-9]*" id="inH" class="big-num-input kp-target" data-kp-field="H" placeholder="0" autocomplete="off" />
             </div>
-            <div class="tube-field f-F">
+            <div class="tube-field f-P" data-field-box="P">
+              <label for="inP">P <span class="tube-sub">PT/INR</span></label>
+              <input type="text" inputmode="numeric" pattern="[0-9]*" id="inP" class="big-num-input kp-target" data-kp-field="P" placeholder="0" autocomplete="off" />
+            </div>
+
+            <!-- ROW 2: Sugar Fluoride Vials R (Random), F (Fasting), G (PP) + Clear -->
+            <div class="tube-field f-R" data-field-box="R">
+              <label for="inR">R <span class="tube-sub">Random</span></label>
+              <input type="text" inputmode="numeric" pattern="[0-9]*" id="inR" class="big-num-input kp-target" data-kp-field="R" placeholder="0" autocomplete="off" />
+            </div>
+            <div class="tube-field f-F" data-field-box="F">
               <label for="inF">F <span class="tube-sub">Fasting</span></label>
-              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inF" class="big-num-input" placeholder="0" min="0" />
+              <input type="text" inputmode="numeric" pattern="[0-9]*" id="inF" class="big-num-input kp-target" data-kp-field="F" placeholder="0" autocomplete="off" />
             </div>
-            <div class="tube-field f-G">
+            <div class="tube-field f-G" data-field-box="G">
               <label for="inG">G <span class="tube-sub">PP</span></label>
-              <input type="number" inputmode="numeric" pattern="[0-9]*" id="inG" class="big-num-input" placeholder="0" min="0" />
+              <input type="text" inputmode="numeric" pattern="[0-9]*" id="inG" class="big-num-input kp-target" data-kp-field="G" placeholder="0" autocomplete="off" />
             </div>
             <div class="tube-field f-action">
               <button class="btn-clear-mini" id="btnClearForm" type="button">Clear</button>
@@ -263,7 +280,7 @@
         </button>
       </div>
 
-      <!-- Monthly Mistake Alerts Box (Only visible if any date has an error/missing entry) -->
+      <!-- Monthly Mistake Alerts Box -->
       <div class="card monthly-alerts-card" id="monthlyAlertsCard" style="display:none;">
         <div class="alerts-header">
           <span>⚠️ Mistake Check (<span id="monthlyAlertCount">0</span>)</span>
@@ -272,7 +289,7 @@
         <div class="alerts-list" id="monthlyAlertsList"></div>
       </div>
 
-      <!-- Full Monthly Register Table with Sticky Header, Sticky Date & Sticky Total -->
+      <!-- Full Monthly Register Table (Exact original order: Date S E R F G H P...) -->
       <div class="card monthly-table-card">
         <div class="table-hint">Kisi bhi date par tap karke edit karein • Heading &amp; Total locked rahenge</div>
         <div class="table-scroll-wrap monthly-scroll-wrap">
@@ -307,6 +324,21 @@
         Editing Settings for: <strong id="settingsOpdName">NCI OPD</strong>
       </div>
 
+      <!-- Keypad Preference Card (1-Tap switch anytime!) -->
+      <div class="card settings-card">
+        <h3>⌨️ Entry Keypad Style</h3>
+        <p class="help-text">
+          <strong>Fast App Keypad</strong> iPhone ke neeche bilkul native keypad ki tarah khulta hai (<code>Next →</code> aur <code>Save ✓</code> ke saath, bina scroll kiye). Pasand na aaye to kabhi bhi band karke phone ka normal keyboard chala sakte hain.
+        </p>
+        <label class="option-switch-card">
+          <div class="opt-info">
+            <strong>Fast App Keypad (Recommended)</strong>
+            <span>One-hand thumb entry with Next → &amp; Save ✓</span>
+          </div>
+          <input type="checkbox" id="setUseCustomKeypad" class="toggle-check" checked />
+        </label>
+      </div>
+
       <!-- Lab Title Settings -->
       <div class="card settings-card">
         <h3>🏥 Register Header Settings</h3>
@@ -325,7 +357,7 @@
       <div class="card settings-card">
         <h3>🔥 Firebase Cloud Sync (Real-time)</h3>
         <p class="help-text">
-          <strong>NCI OPD</strong> aur <strong>OUTREACH OPD</strong> dono ka cloud data alag-alag Room ID mein safe rehta hai, taaki 2 alag log bina kisi mix-up ke use kar sakein.
+          <strong>NCI OPD</strong> aur <strong>OUTREACH OPD</strong> dono ka cloud data alag-alag Room ID mein safe rehta hai.
         </p>
         <div class="form-group">
           <label for="setRoomId">Room ID (<span id="lblRoomOpd">NCI OPD</span>)</label>
@@ -345,7 +377,7 @@
       <div class="card settings-card">
         <h3>📊 Direct Google Sheets Sync (<span id="lblSheetOpd">NCI OPD</span>)</h3>
         <p class="help-text">
-          Har OPD ke liye apni alag Google Sheet URL set kar sakte hain (ya dono ko same Google Sheet mein alag-alag tabs par sync kar sakte hain).
+          Dono OPDs aapki Google Sheet mein alag-alag tabs par sync hoti hain.
         </p>
         <div class="form-group">
           <label for="setSheetUrl">Google Apps Script Web App URL</label>
@@ -377,6 +409,41 @@
       </div>
     </section>
   </main>
+
+  <!-- ==================== NATIVE iOS-STYLE DOCKED FAST KEYPAD ==================== -->
+  <div id="fastKeypad" class="fast-keypad" aria-hidden="true">
+    <div class="kp-toolbar">
+      <div class="kp-active-pill" id="kpActivePill">
+        <span class="kp-dot" id="kpActiveDot"></span>
+        <span id="kpActiveLabel">S • Serum</span>
+      </div>
+      <div class="kp-toolbar-right">
+        <button type="button" class="kp-tool-btn" id="btnSwitchPhoneKb" title="Phone keyboard use karein">⌨️ Phone KB</button>
+        <button type="button" class="kp-done-btn" id="btnCloseKeypad">Done ⌄</button>
+      </div>
+    </div>
+
+    <div class="kp-grid">
+      <button type="button" class="kp-key" data-kp="1">1</button>
+      <button type="button" class="kp-key" data-kp="2">2</button>
+      <button type="button" class="kp-key" data-kp="3">3</button>
+      <button type="button" class="kp-key kp-fn" data-kp="back" aria-label="Backspace">⌫</button>
+
+      <button type="button" class="kp-key" data-kp="4">4</button>
+      <button type="button" class="kp-key" data-kp="5">5</button>
+      <button type="button" class="kp-key" data-kp="6">6</button>
+      <button type="button" class="kp-key kp-fn" data-kp="clear" aria-label="Clear field">C</button>
+
+      <button type="button" class="kp-key" data-kp="7">7</button>
+      <button type="button" class="kp-key" data-kp="8">8</button>
+      <button type="button" class="kp-key" data-kp="9">9</button>
+      <button type="button" class="kp-key kp-next" data-kp="next">Next →</button>
+
+      <button type="button" class="kp-key kp-fn" data-kp="prev">‹ Prev</button>
+      <button type="button" class="kp-key" data-kp="0">0</button>
+      <button type="button" class="kp-key kp-save" data-kp="save" id="kpSaveBtn">✓ Save List</button>
+    </div>
+  </div>
 
   <!-- ==================== EXPORT OPTIONS MODAL (PDF / EXCEL) ==================== -->
   <div id="exportModalBackdrop" class="modal-backdrop" style="display:none;">
@@ -425,7 +492,7 @@
   </div>
 
   <!-- BOTTOM NAVIGATION -->
-  <nav class="bottom-nav">
+  <nav class="bottom-nav" id="bottomNav">
     <button class="nav-item active" data-tab="tab-daily">
       <span class="nav-ico">📝</span>
       <span class="nav-lbl">Daily Entry</span>
@@ -443,6 +510,6 @@
   <!-- TOAST -->
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>
