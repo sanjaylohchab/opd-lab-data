@@ -1,7 +1,7 @@
 {
   "name": "OPD Lab Sample Register",
   "short_name": "OPD Lab Data",
-  "description": "Daily Vacutainer List Entry & Monthly OPD Summary App with Excel, PDF, WhatsApp Share, Firebase & Google Sheets Sync",
+  "description": "NCI OPD & Outreach OPD Sample Register with Real Vacutainer Colors, Mistake Alerts, Excel, PDF, WhatsApp Share, Firebase & Google Sheets Sync",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0f172a",

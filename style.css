@@ -16,6 +16,13 @@
   --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
 }
 
+/* Distinct Accent Theme when OUTREACH OPD is active — prevents accidental wrong-OPD entry! */
+body.mode-outreach {
+  --primary: #1d4ed8;
+  --primary-dark: #1e3a8a;
+  --primary-light: #eff6ff;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -31,18 +38,22 @@ body {
   min-height: 100vh;
 }
 
-/* HEADER */
+/* STICKY HEADER + COMPACT OPD SWITCHER */
 .app-header {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: linear-gradient(135deg, #0f766e, #0d5e58);
+  background: linear-gradient(135deg, var(--primary), var(--primary-dark));
   color: #fff;
-  padding: 12px 16px;
+  padding: 10px 14px 10px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.16);
+}
+
+.header-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14);
+  margin-bottom: 8px;
 }
 
 .header-left {
@@ -52,19 +63,19 @@ body {
 }
 
 .brand-icon {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.16);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 20px;
+  font-size: 19px;
 }
 
 .app-title {
-  font-size: 17px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 800;
   line-height: 1.2;
 }
 
@@ -90,7 +101,7 @@ body {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 .icon-btn {
@@ -98,10 +109,39 @@ body {
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 9px;
-  padding: 6px 12px;
-  font-size: 13px;
-  font-weight: 600;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 700;
   cursor: pointer;
+}
+
+/* Compact Top-Bar OPD Switcher */
+.opd-switcher-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: rgba(0, 0, 0, 0.22);
+  padding: 3px;
+  border-radius: 10px;
+}
+
+.opd-tab-btn {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+  padding: 7px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.opd-tab-btn.active {
+  background: #ffffff;
+  color: var(--primary-dark);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
 }
 
 /* MAIN */
@@ -168,7 +208,7 @@ body {
 }
 
 .date-display {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 800;
   color: var(--text);
   letter-spacing: 0.2px;
@@ -211,6 +251,26 @@ body {
 .status-pill[data-status="off"].active {
   background: #dc2626;
   border-color: #dc2626;
+}
+
+/* MISTAKE ALERT BANNER (DAILY) */
+.mistake-banner {
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+  border-left: 5px solid #d97706;
+  color: #92400e;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.mistake-banner.mistake-severe {
+  background: #fef2f2;
+  border-color: #ef4444;
+  border-left-color: #dc2626;
+  color: #991b1b;
 }
 
 /* OFF BANNER */
@@ -260,10 +320,17 @@ body {
   background: var(--primary-light);
   border-color: #99f6e4;
 }
+body.mode-outreach .kpi-box.kpi-primary {
+  border-color: #93c5fd;
+}
 
 .kpi-box.kpi-patient {
   background: #eff6ff;
   border-color: #93c5fd;
+}
+.kpi-box.kpi-patient.warn-ring {
+  background: #fffbeb;
+  border-color: #f59e0b;
 }
 
 .kpi-label {
@@ -301,7 +368,19 @@ body {
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
 }
 
-/* TUBE BREAKDOWN STRIP */
+.kpi-box.kpi-edta {
+  background: #faf5ff;
+  border-color: #d8b4fe;
+}
+.kpi-box.kpi-edta .kpi-val { color: #6b21a8; }
+
+.kpi-box.kpi-fluoride {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+.kpi-box.kpi-fluoride .kpi-val { color: #334155; }
+
+/* TUBE BREAKDOWN STRIP — Real Vacutainer Cap Colors */
 .tube-summary-strip {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
@@ -329,21 +408,6 @@ body {
   margin-top: 2px;
 }
 
-.kpi-box.kpi-edta {
-  background: #faf5ff;
-  border-color: #d8b4fe;
-}
-.kpi-box.kpi-edta .kpi-val { color: #6b21a8; }
-
-.kpi-box.kpi-fluoride {
-  background: #f1f5f9;
-  border-color: #94a3b8;
-}
-.kpi-box.kpi-fluoride .kpi-val { color: #334155; }
-
-/* Real Vacutainer Cap Colors:
-   S = Serum (Yellow), E & H = EDTA / HbA1c (Purple),
-   R, F, G = Fluoride Sugar (Grey), P = PT/INR Citrate (Light Blue) */
 .c-S { border-top: 4px solid #eab308; background: #fefce8; }
 .c-E { border-top: 4px solid #9333ea; background: #faf5ff; }
 .c-H { border-top: 4px solid #9333ea; background: #faf5ff; }
@@ -362,37 +426,58 @@ body {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
+  gap: 6px;
+}
+
+.entry-header-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .list-badge {
   background: #0f172a;
   color: #fff;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 800;
-  padding: 5px 12px;
+  padding: 5px 11px;
   border-radius: 8px;
 }
 
 .editing-tag {
   background: #fef3c7;
   color: #b45309;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
   padding: 4px 8px;
   border-radius: 6px;
-  margin-left: 6px;
+}
+
+.saved-tag {
+  background: #dcfce7;
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.saved-tag.unsaved {
+  background: #fef3c7;
+  color: #b45309;
 }
 
 .live-list-total {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--muted);
+  white-space: nowrap;
 }
 .live-list-total strong {
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 900;
   color: var(--primary);
-  margin-left: 4px;
+  margin-left: 3px;
 }
 
 /* BIG THUMB-FRIENDLY INPUT GRID */
@@ -501,18 +586,19 @@ body {
 }
 .btn:active { transform: scale(0.98); }
 
-.btn-lg { padding: 14px 18px; font-size: 16px; }
+.btn-lg { padding: 14px 16px; font-size: 15px; }
 .btn-sm { padding: 7px 12px; font-size: 13px; }
 .btn-block { width: 100%; flex: 1; }
 
 .btn-primary { background: var(--primary); color: #fff; }
 .btn-outline { background: #fff; color: var(--text); border: 1.5px solid var(--border); }
+.btn-danger-outline { background: #fff; color: #b91c1c; border: 1.5px solid #fca5a5; }
 .btn-excel { background: var(--excel); color: #fff; }
 .btn-pdf { background: var(--pdf); color: #fff; }
 .btn-sheet { background: var(--sheet); color: #fff; }
 .btn-whatsapp { background: var(--whatsapp); color: #fff; }
 
-/* SAVED LISTS */
+/* SAVED LISTS (NCI OPD) */
 .section-header {
   display: flex;
   align-items: center;
@@ -639,6 +725,80 @@ body {
 .mkpi span { display: block; font-size: 11px; font-weight: 700; color: var(--muted); }
 .mkpi strong { display: block; font-size: 19px; font-weight: 900; color: var(--primary-dark); margin-top: 2px; }
 
+/* PERSONAL APP-ONLY STATS CARD */
+.personal-stats-card {
+  background: linear-gradient(135deg, #f8fafc, #ffffff);
+  border: 1.5px dashed #cbd5e1;
+  padding: 12px;
+}
+.stats-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.stats-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+}
+.app-only-pill {
+  font-size: 10px;
+  font-weight: 800;
+  background: #e2e8f0;
+  color: #475569;
+  padding: 3px 8px;
+  border-radius: 20px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.35fr;
+  gap: 8px;
+}
+.stat-tile {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 6px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.stat-tile-peak {
+  background: #fffbeb;
+  border-color: #fde68a;
+  cursor: pointer;
+}
+.stat-tile-peak:active {
+  transform: scale(0.98);
+}
+.stat-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.stat-num {
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--primary-dark);
+  margin-top: 3px;
+}
+.stat-peak-date {
+  font-size: 14px;
+  font-weight: 900;
+  color: #92400e;
+  margin-top: 2px;
+}
+.stat-peak-sub {
+  font-size: 11px;
+  font-weight: 700;
+  color: #b45309;
+  margin-top: 1px;
+}
+
 .export-bar {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -648,6 +808,47 @@ body {
 .export-bar .btn {
   padding: 12px 8px;
   font-size: 13px;
+}
+
+/* MONTHLY MISTAKE ALERTS CARD */
+.monthly-alerts-card {
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+  padding: 11px 12px;
+}
+.alerts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #92400e;
+}
+.alerts-header small {
+  font-size: 11px;
+  font-weight: 600;
+  color: #b45309;
+}
+.alerts-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.alert-chip {
+  border: 1px solid #f59e0b;
+  background: #fff;
+  color: #92400e;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.alert-chip.severe {
+  border-color: #ef4444;
+  background: #fef2f2;
+  color: #991b1b;
 }
 
 .monthly-table-card {
@@ -670,9 +871,8 @@ body {
   background: #fff;
 }
 
-/* Monthly table gets vertical scroll container so Header (top), Date (left), AND Total (bottom) stay pinned! */
 .monthly-scroll-wrap {
-  max-height: calc(100vh - 210px);
+  max-height: calc(100vh - 230px);
   min-height: 360px;
 }
 
@@ -680,7 +880,6 @@ body {
   max-height: 420px;
 }
 
-/* IMPORTANT: border-collapse: separate prevents iOS Safari sticky cell border bugs */
 .monthly-table, .daily-grid-table {
   width: 100%;
   border-collapse: separate;
@@ -741,11 +940,10 @@ body {
   border-right: 2px solid #94a3b8 !important;
 }
 .monthly-table .sticky-col {
-  min-width: 102px;
-  width: 102px;
+  min-width: 106px;
+  width: 106px;
 }
 
-/* Top-Left Corner Intersection (Date header) */
 .monthly-table thead th.sticky-col,
 .daily-grid-table thead th.sticky-col {
   z-index: 6;
@@ -753,7 +951,7 @@ body {
   border-right: 2px solid #475569 !important;
 }
 
-/* Sticky Sunday / OFF rows — label ALWAYS visible next to Date on side scroll! */
+/* Sunday / OFF rows — sticky label always visible */
 .monthly-table tr.row-sunday td {
   background: #fef3c7 !important;
   color: #92400e;
@@ -771,11 +969,17 @@ body {
 }
 .off-sticky-label {
   position: sticky;
-  left: 112px;
+  left: 116px;
   display: inline-block;
   padding: 0 12px;
   font-weight: 800;
   letter-spacing: 0.3px;
+}
+
+.warn-dot {
+  display: inline-block;
+  margin-left: 3px;
+  font-size: 11px;
 }
 
 /* Sticky Bottom Total Row */
@@ -784,21 +988,20 @@ body {
   position: sticky;
   bottom: 0;
   z-index: 4;
-  background: #0f766e !important;
+  background: var(--primary) !important;
   color: #fff !important;
   font-weight: 900;
   font-size: 15px;
   padding: 11px 11px;
-  border-top: 2px solid #0d5e58;
-  border-right: 1px solid #148f85;
+  border-top: 2px solid var(--primary-dark);
+  border-right: 1px solid rgba(255, 255, 255, 0.18);
 }
 
-/* Bottom-Left Corner Intersection (Total label) */
 .monthly-table tfoot td.sticky-col,
 .daily-grid-table tfoot td.sticky-col {
   z-index: 6;
-  background: #0d5e58 !important;
-  border-right: 2px solid #2dd4bf !important;
+  background: var(--primary-dark) !important;
+  border-right: 2px solid rgba(255, 255, 255, 0.35) !important;
 }
 
 .col-highlight {
@@ -930,6 +1133,18 @@ body {
 }
 
 /* SETTINGS */
+.settings-opd-banner {
+  background: var(--primary-light);
+  border: 1.5px solid var(--primary);
+  color: var(--primary-dark);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+
 .settings-card h3 {
   font-size: 16px;
   margin-bottom: 8px;
@@ -939,13 +1154,6 @@ body {
   color: var(--muted);
   line-height: 1.45;
   margin-bottom: 12px;
-}
-.help-text code {
-  background: #f1f5f9;
-  padding: 2px 5px;
-  border-radius: 4px;
-  font-size: 12px;
-  color: #0f172a;
 }
 
 .form-group {
@@ -1056,6 +1264,12 @@ body {
   }
   .monthly-kpi-strip {
     grid-template-columns: repeat(2, 1fr);
+  }
+  .stats-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .stat-tile-peak {
+    grid-column: span 2;
   }
 }
 

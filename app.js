@@ -1,12 +1,11 @@
 // ============================================================
-// OPD LAB SAMPLE REGISTER v2 — COMPLETE APP LOGIC
-// New in v2:
-// 1. Export Options Popup before PDF & Excel (toggle E+H and R+F+G)
-// 2. Direct WhatsApp / iOS Share Sheet for PDF & Excel
-// 3. Sticky Header Row (Date, S, E, R...) + Sticky Date Col + Sticky Total Row
-// 4. Sunday / OFF label always visible next to Date on side scroll
-// 5. Blank cells instead of 0 on unfilled/upcoming dates (App, PDF & Excel)
-// 6. Pre-configured Firebase + Google Sheet Webhook fallback
+// OPD LAB SAMPLE REGISTER v4 — NCI OPD + OUTREACH OPD
+// - Top-bar compact switcher: NCI OPD (Multi-List) | OUTREACH OPD (Single Evening Entry)
+// - Completely separate Firebase Rooms, Local Storage & Settings per OPD
+// - Preserves 100% of existing NCI OPD December 2026 Firebase data
+// - App-Only Daily Average & Highest Day Card (NEVER exported to PDF/Excel/Sheet)
+// - Smart Mistake Alerts (Daily + Monthly) with 1-tap fix jump
+// - Real Vacutainer Colors, Sticky Table Headers/Date/Total, Export Options + WhatsApp Share
 // ============================================================
 
 (function () {
@@ -18,34 +17,81 @@
   ];
   const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-  const LS_DATA_KEY = "opd_lab_days_v1";
-  const LS_SETTINGS_KEY = "opd_lab_settings_v1";
+  // Separate localStorage keys per OPD (NCI keeps exact v1 key for zero data loss!)
+  const LS_DATA_KEYS = {
+    nci: "opd_lab_days_v1",
+    outreach: "opd_lab_days_outreach_v1"
+  };
+  const LS_SETTINGS_KEY = "opd_lab_settings_v4";
+  const LS_LEGACY_SETTINGS_KEY = "opd_lab_settings_v1";
+
+  const OPD_META = {
+    nci: {
+      label: "NCI OPD",
+      icon: "🏥",
+      themeColor: "#0f766e",
+      defaultRoom: window.DEFAULT_LAB_ROOM || "opd-lab-register",
+      defaultSuffix: "NCI OPD",
+      defaultSheetUrl: window.DEFAULT_SHEET_WEBHOOK_URL || ""
+    },
+    outreach: {
+      label: "OUTREACH OPD",
+      icon: "🚐",
+      themeColor: "#1d4ed8",
+      defaultRoom: window.DEFAULT_OUTREACH_ROOM || "opd-lab-register-outreach",
+      defaultSuffix: "OUTREACH OPD",
+      defaultSheetUrl: window.DEFAULT_OUTREACH_SHEET_WEBHOOK_URL || ""
+    }
+  };
 
   // App State
-  let daysStore = {};
+  let stores = { nci: {}, outreach: {} };
+  let activeOpd = "nci"; // 'nci' | 'outreach'
+
   let settings = {
+    activeOpd: "nci",
     labName: "OPD Sample Register",
-    registerSuffix: "OPD",
-    roomId: window.DEFAULT_LAB_ROOM || "opd-lab-register",
     firebaseConfigJson: "",
-    sheetWebhookUrl: window.DEFAULT_SHEET_WEBHOOK_URL || "",
-    autoSyncSheet: !!(window.DEFAULT_SHEET_WEBHOOK_URL),
     exportIncludeEH: true,
-    exportIncludeRFG: true
+    exportIncludeRFG: true,
+    opds: {
+      nci: {
+        registerSuffix: OPD_META.nci.defaultSuffix,
+        roomId: OPD_META.nci.defaultRoom,
+        sheetWebhookUrl: OPD_META.nci.defaultSheetUrl,
+        autoSyncSheet: !!OPD_META.nci.defaultSheetUrl
+      },
+      outreach: {
+        registerSuffix: OPD_META.outreach.defaultSuffix,
+        roomId: OPD_META.outreach.defaultRoom,
+        sheetWebhookUrl: OPD_META.outreach.defaultSheetUrl,
+        autoSyncSheet: !!OPD_META.outreach.defaultSheetUrl
+      }
+    }
   };
 
   let currentDate = getTodayISO();
-  let currentMonthYM = currentDate.slice(0, 7); // YYYY-MM
+  let currentMonthYM = currentDate.slice(0, 7);
   let editingListId = null;
-  let dailyListViewMode = "cards"; // 'cards' | 'grid'
-  let activeExportType = "pdf"; // 'pdf' | 'excel'
+  let dailyListViewMode = "cards";
+  let activeExportType = "pdf";
+  let highestDayISO = null;
+  let outreachDirty = false;
 
   // Firebase Handles
   let db = null;
-  let firestoreUnsub = null;
+  let firestoreUnsubs = { nci: null, outreach: null };
   let firebaseConnected = false;
 
-  // ==================== UTILITIES ====================
+  // ==================== HELPERS ====================
+  function getActiveStore() {
+    return stores[activeOpd];
+  }
+
+  function getActiveOpdSettings() {
+    return settings.opds[activeOpd];
+  }
+
   function getTodayISO() {
     const d = new Date();
     const y = d.getFullYear();
@@ -86,13 +132,19 @@
 
   function getMonthTitle(ym) {
     const [y, m] = ym.split("-").map(Number);
-    const suffix = (settings.registerSuffix || "OPD").trim();
+    const suffix = (getActiveOpdSettings().registerSuffix || OPD_META[activeOpd].defaultSuffix).trim();
     return `${MONTH_NAMES[m - 1]} ${y}${suffix ? " " + suffix : ""}`;
   }
 
   function num(val) {
     const n = parseInt(val, 10);
     return isNaN(n) || n < 0 ? 0 : n;
+  }
+
+  function escapeHtml(str) {
+    return String(str || "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
   }
 
   let toastTimer = null;
@@ -104,8 +156,9 @@
     toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
   }
 
-  function getOrInitDay(iso) {
-    if (daysStore[iso]) return daysStore[iso];
+  function getOrInitDay(iso, opdKey = activeOpd) {
+    const st = stores[opdKey];
+    if (st[iso]) return st[iso];
     const dt = parseISO(iso);
     const isSun = dt.getDay() === 0;
     return {
@@ -134,19 +187,77 @@
     return { ...t, vacutainer, patients, eh, rfg };
   }
 
-  // ==================== STORAGE & FIREBASE ====================
+  // ==================== MISTAKE CHECK ENGINE ====================
+  function getDayMistakes(dayObj, totals) {
+    const issues = [];
+    if (!dayObj || dayObj.status === "sunday" || dayObj.status === "off") return issues;
+
+    if (totals.vacutainer > 0 && totals.patients === 0) {
+      issues.push({
+        severity: "warn",
+        short: "Patient count missing",
+        message: "⚠️ Total Patient abhi 0 hai — is din ke total patients bharna na bhoolein."
+      });
+    }
+    if (totals.vacutainer > 0 && totals.patients > totals.vacutainer) {
+      issues.push({
+        severity: "severe",
+        short: `Patient (${totals.patients}) > Tubes (${totals.vacutainer})`,
+        message: `⚠️ Mistake Alert: Total Patient (${totals.patients}) Total Vacutainer (${totals.vacutainer}) se zyada hai — please numbers check karein!`
+      });
+    }
+    if (totals.patients > 0 && totals.vacutainer === 0) {
+      issues.push({
+        severity: "warn",
+        short: "Tube entry missing",
+        message: `⚠️ Total Patient (${totals.patients}) dala hai, par abhi koi tube entry save nahi hui hai.`
+      });
+    }
+    return issues;
+  }
+
+  // ==================== STORAGE & MIGRATION ====================
   function loadLocal() {
     try {
-      const savedData = localStorage.getItem(LS_DATA_KEY);
-      if (savedData) daysStore = JSON.parse(savedData) || {};
-      const savedSet = localStorage.getItem(LS_SETTINGS_KEY);
-      if (savedSet) {
-        const parsed = JSON.parse(savedSet) || {};
-        settings = { ...settings, ...parsed };
-        if (!settings.sheetWebhookUrl && window.DEFAULT_SHEET_WEBHOOK_URL) {
-          settings.sheetWebhookUrl = window.DEFAULT_SHEET_WEBHOOK_URL;
+      const nciData = localStorage.getItem(LS_DATA_KEYS.nci);
+      if (nciData) stores.nci = JSON.parse(nciData) || {};
+      const outData = localStorage.getItem(LS_DATA_KEYS.outreach);
+      if (outData) stores.outreach = JSON.parse(outData) || {};
+
+      const savedV4 = localStorage.getItem(LS_SETTINGS_KEY);
+      if (savedV4) {
+        const parsed = JSON.parse(savedV4) || {};
+        settings = {
+          ...settings,
+          ...parsed,
+          opds: {
+            nci: { ...settings.opds.nci, ...(parsed.opds && parsed.opds.nci ? parsed.opds.nci : {}) },
+            outreach: { ...settings.opds.outreach, ...(parsed.opds && parsed.opds.outreach ? parsed.opds.outreach : {}) }
+          }
+        };
+      } else {
+        // Migrate smoothly from v1-v3 settings if present
+        const legacy = localStorage.getItem(LS_LEGACY_SETTINGS_KEY);
+        if (legacy) {
+          const lp = JSON.parse(legacy) || {};
+          if (lp.labName) settings.labName = lp.labName;
+          if (lp.firebaseConfigJson) settings.firebaseConfigJson = lp.firebaseConfigJson;
+          if (typeof lp.exportIncludeEH === "boolean") settings.exportIncludeEH = lp.exportIncludeEH;
+          if (typeof lp.exportIncludeRFG === "boolean") settings.exportIncludeRFG = lp.exportIncludeRFG;
+          if (lp.roomId) settings.opds.nci.roomId = lp.roomId;
+          if (lp.sheetWebhookUrl) settings.opds.nci.sheetWebhookUrl = lp.sheetWebhookUrl;
+          if (typeof lp.autoSyncSheet === "boolean") settings.opds.nci.autoSyncSheet = lp.autoSyncSheet;
         }
       }
+
+      if (!settings.opds.nci.sheetWebhookUrl && window.DEFAULT_SHEET_WEBHOOK_URL) {
+        settings.opds.nci.sheetWebhookUrl = window.DEFAULT_SHEET_WEBHOOK_URL;
+      }
+      if (!settings.opds.outreach.sheetWebhookUrl && window.DEFAULT_OUTREACH_SHEET_WEBHOOK_URL) {
+        settings.opds.outreach.sheetWebhookUrl = window.DEFAULT_OUTREACH_SHEET_WEBHOOK_URL;
+      }
+
+      activeOpd = settings.activeOpd === "outreach" ? "outreach" : "nci";
     } catch (e) {
       console.error("Local load error:", e);
     }
@@ -154,13 +265,43 @@
 
   function saveLocal() {
     try {
-      localStorage.setItem(LS_DATA_KEY, JSON.stringify(daysStore));
+      localStorage.setItem(LS_DATA_KEYS.nci, JSON.stringify(stores.nci));
+      localStorage.setItem(LS_DATA_KEYS.outreach, JSON.stringify(stores.outreach));
+      settings.activeOpd = activeOpd;
       localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(settings));
     } catch (e) {
       console.error("Local save error:", e);
     }
   }
 
+  // ==================== OPD SWITCHING ====================
+  function applyOpdTheme() {
+    const isOutreach = activeOpd === "outreach";
+    document.body.classList.toggle("mode-nci", !isOutreach);
+    document.body.classList.toggle("mode-outreach", isOutreach);
+    document.getElementById("btnOpdNci").classList.toggle("active", !isOutreach);
+    document.getElementById("btnOpdOutreach").classList.toggle("active", isOutreach);
+    document.getElementById("brandIcon").textContent = OPD_META[activeOpd].icon;
+    const meta = document.getElementById("themeColorMeta");
+    if (meta) meta.setAttribute("content", OPD_META[activeOpd].themeColor);
+  }
+
+  function switchOpd(newOpd) {
+    if (newOpd !== "nci" && newOpd !== "outreach") return;
+    if (newOpd === activeOpd) return;
+
+    activeOpd = newOpd;
+    editingListId = null;
+    outreachDirty = false;
+    saveLocal();
+    applyOpdTheme();
+    loadSettingsUI();
+    renderDailyView();
+    renderMonthlyView();
+    showToast(`Switched to ${OPD_META[activeOpd].label}`);
+  }
+
+  // ==================== FIREBASE REAL-TIME SYNC (BOTH OPDs SEPARATELY) ====================
   function updateSyncBadge(mode, label) {
     const dot = document.querySelector("#syncStatusBadge .dot");
     const txt = document.getElementById("syncStatusText");
@@ -180,6 +321,41 @@
     return null;
   }
 
+  function attachFirestoreListener(opdKey) {
+    if (!db) return;
+    if (firestoreUnsubs[opdKey]) {
+      firestoreUnsubs[opdKey]();
+      firestoreUnsubs[opdKey] = null;
+    }
+    const room = (settings.opds[opdKey].roomId || OPD_META[opdKey].defaultRoom).trim();
+    firestoreUnsubs[opdKey] = db
+      .collection("lab_rooms")
+      .doc(room)
+      .collection("days")
+      .onSnapshot(
+        (snap) => {
+          snap.forEach((doc) => {
+            const d = doc.data();
+            if (d && d.date) {
+              const localDay = stores[opdKey][d.date];
+              if (!localDay || (d.updatedAt || 0) >= (localDay.updatedAt || 0)) {
+                stores[opdKey][d.date] = d;
+              }
+            }
+          });
+          saveLocal();
+          if (opdKey === activeOpd) {
+            renderDailyView();
+            renderMonthlyView();
+          }
+        },
+        (err) => {
+          console.error(`Firestore listen error (${opdKey}):`, err);
+          updateSyncBadge("offline", "Firebase Rule / Network Issue");
+        }
+      );
+  }
+
   function initFirebase() {
     const cfg = getEffectiveFirebaseConfig();
     if (!cfg || typeof firebase === "undefined") {
@@ -196,32 +372,8 @@
       firebaseConnected = true;
       updateSyncBadge("online", "Firebase Live Sync");
 
-      if (firestoreUnsub) firestoreUnsub();
-      const room = (settings.roomId || "opd-lab-register").trim();
-      firestoreUnsub = db
-        .collection("lab_rooms")
-        .doc(room)
-        .collection("days")
-        .onSnapshot(
-          (snap) => {
-            snap.forEach((doc) => {
-              const d = doc.data();
-              if (d && d.date) {
-                const localDay = daysStore[d.date];
-                if (!localDay || (d.updatedAt || 0) >= (localDay.updatedAt || 0)) {
-                  daysStore[d.date] = d;
-                }
-              }
-            });
-            saveLocal();
-            renderDailyView();
-            renderMonthlyView();
-          },
-          (err) => {
-            console.error("Firestore listen error:", err);
-            updateSyncBadge("offline", "Firebase Rule / Network Issue");
-          }
-        );
+      attachFirestoreListener("nci");
+      attachFirestoreListener("outreach");
     } catch (e) {
       console.error("Firebase init failed:", e);
       firebaseConnected = false;
@@ -230,13 +382,14 @@
   }
 
   async function persistDay(dayObj, triggerSheetAutoSync = false) {
+    const opdKey = activeOpd;
     dayObj.updatedAt = Date.now();
-    daysStore[dayObj.date] = dayObj;
+    stores[opdKey][dayObj.date] = dayObj;
     saveLocal();
 
     if (firebaseConnected && db) {
       try {
-        const room = (settings.roomId || "opd-lab-register").trim();
+        const room = (settings.opds[opdKey].roomId || OPD_META[opdKey].defaultRoom).trim();
         await db.collection("lab_rooms").doc(room).collection("days").doc(dayObj.date).set(dayObj);
       } catch (e) {
         console.error("Firestore save error:", e);
@@ -244,7 +397,8 @@
       }
     }
 
-    if (triggerSheetAutoSync && settings.autoSyncSheet && settings.sheetWebhookUrl) {
+    const opdSet = settings.opds[opdKey];
+    if (triggerSheetAutoSync && opdSet.autoSyncSheet && opdSet.sheetWebhookUrl) {
       syncMonthToGoogleSheet(dayObj.date.slice(0, 7), true);
     }
   }
@@ -266,7 +420,11 @@
     document.getElementById("offDayBanner").style.display = isOff ? "block" : "none";
     document.getElementById("workingDayWorkspace").style.display = isOff ? "none" : "block";
 
+    const alertEl = document.getElementById("dailyMistakeAlert");
+    const ptBox = document.getElementById("kpiPatientBox");
+
     if (isOff) {
+      alertEl.style.display = "none";
       const lbl = dayObj.status === "sunday" ? "Sunday" : (dayObj.offLabel || "OFF");
       document.getElementById("offBannerTitle").textContent = lbl;
       document.getElementById("offBannerLabelText").textContent = lbl;
@@ -288,6 +446,68 @@
     MONTHLY_ORDER.forEach((k) => {
       document.getElementById("sum" + k).textContent = totals[k];
     });
+
+    // Mistake Alert Check
+    const mistakes = getDayMistakes(dayObj, totals);
+    if (mistakes.length) {
+      const hasSevere = mistakes.some((m) => m.severity === "severe");
+      alertEl.className = "mistake-banner" + (hasSevere ? " mistake-severe" : "");
+      alertEl.innerHTML = mistakes.map((m) => `<div>${escapeHtml(m.message)}</div>`).join("");
+      alertEl.style.display = "block";
+      ptBox.classList.add("warn-ring");
+    } else {
+      alertEl.style.display = "none";
+      ptBox.classList.remove("warn-ring");
+    }
+
+    const nciListsSection = document.getElementById("nciListsSection");
+    const clearOutreachBtn = document.getElementById("btnClearOutreachDay");
+    const savedTag = document.getElementById("outreachSavedTag");
+
+    if (activeOpd === "outreach") {
+      // OUTREACH MODE: Single Evening Entry (No multiple lists!)
+      nciListsSection.style.display = "none";
+      document.getElementById("editingTag").style.display = "none";
+      document.getElementById("btnCancelEdit").style.display = "none";
+      document.getElementById("formListBadge").textContent = "Evening Sample Count";
+      document.getElementById("liveTotalLabel").textContent = "Day Total:";
+
+      const hasSaved = totals.vacutainer > 0;
+      clearOutreachBtn.style.display = hasSaved || dayObj.patients > 0 ? "inline-flex" : "none";
+
+      // Only pre-fill inputs if user isn't currently typing unsaved edits
+      if (!outreachDirty) {
+        DAILY_ORDER.forEach((k) => {
+          const inp = document.getElementById("in" + k);
+          if (document.activeElement !== inp) {
+            inp.value = totals[k] > 0 ? totals[k] : "";
+          }
+        });
+        updateLiveListTotal();
+      }
+
+      if (outreachDirty) {
+        savedTag.textContent = "Unsaved";
+        savedTag.className = "saved-tag unsaved";
+        savedTag.style.display = "inline-block";
+        document.getElementById("btnSaveList").textContent = "✓ Save Evening Entry";
+      } else if (hasSaved) {
+        savedTag.textContent = "Saved ✓";
+        savedTag.className = "saved-tag";
+        savedTag.style.display = "inline-block";
+        document.getElementById("btnSaveList").textContent = "✓ Update Evening Entry";
+      } else {
+        savedTag.style.display = "none";
+        document.getElementById("btnSaveList").textContent = "✓ Save Evening Entry";
+      }
+      return;
+    }
+
+    // NCI OPD MODE: Multi-List Entry
+    nciListsSection.style.display = "block";
+    clearOutreachBtn.style.display = "none";
+    savedTag.style.display = "none";
+    document.getElementById("liveTotalLabel").textContent = "List Total:";
 
     const lists = dayObj.lists || [];
     document.getElementById("listCountBadge").textContent = lists.length;
@@ -339,7 +559,7 @@
 
       card.innerHTML = `
         <div class="saved-list-top">
-          <span class="saved-list-title">${lst.name || "List #" + idx}</span>
+          <span class="saved-list-title">${escapeHtml(lst.name || "List #" + idx)}</span>
           <span class="saved-list-total-pill">Total: ${lstTotal}</span>
         </div>
         <div class="saved-list-nums">${numsHtml}</div>
@@ -407,8 +627,27 @@
       document.getElementById("in" + k).value = "";
     });
     editingListId = null;
+    if (activeOpd === "outreach") {
+      outreachDirty = true;
+    }
     updateLiveListTotal();
     renderDailyView();
+  }
+
+  function resetOutreachDay() {
+    if (!confirm("Is date ka Outreach OPD data clear karna hai?")) return;
+    const dayObj = getOrInitDay(currentDate);
+    dayObj.lists = [];
+    dayObj.patients = 0;
+    outreachDirty = false;
+    DAILY_ORDER.forEach((k) => {
+      document.getElementById("in" + k).value = "";
+    });
+    updateLiveListTotal();
+    persistDay(dayObj, true);
+    renderDailyView();
+    renderMonthlyView();
+    showToast("Day entry cleared");
   }
 
   function startEditList(listId) {
@@ -453,13 +692,35 @@
       total += vals[k];
     });
 
+    const dayObj = getOrInitDay(currentDate);
+    dayObj.status = "working";
+    const ptVal = num(document.getElementById("dayPatientInput").value);
+    if (ptVal > 0 || activeOpd === "outreach") {
+      dayObj.patients = ptVal;
+    }
+
+    if (activeOpd === "outreach") {
+      // Single Evening Entry for Outreach OPD
+      if (total === 0 && dayObj.patients === 0) {
+        showToast("Kam se kam 1 number daalein");
+        return;
+      }
+      dayObj.lists = total > 0
+        ? [{ id: "outreach_daily", name: "Evening Count", ...vals, ts: Date.now() }]
+        : [];
+      outreachDirty = false;
+      persistDay(dayObj, true);
+      renderDailyView();
+      renderMonthlyView();
+      showToast(`Outreach saved (${total} tubes)`);
+      return;
+    }
+
+    // Multi-list save for NCI OPD
     if (total === 0) {
       showToast("Kam se kam 1 tube number daalein");
       return;
     }
-
-    const dayObj = getOrInitDay(currentDate);
-    dayObj.status = "working";
     if (!Array.isArray(dayObj.lists)) dayObj.lists = [];
 
     if (editingListId) {
@@ -501,6 +762,9 @@
       workingDays: 0
     };
 
+    let highestRow = null;
+    let lastFilledDayNum = 0;
+
     for (let d = 1; d <= totalDays; d++) {
       const iso = `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
       const dayObj = getOrInitDay(iso);
@@ -508,18 +772,33 @@
       const hasData = t.vacutainer > 0 || t.patients > 0;
 
       if (dayObj.status === "sunday" && !hasData) {
-        rows.push({ iso, dateLabel: `${d}-${month}-${year}`, type: "sunday", label: "Sunday" });
+        rows.push({ iso, dayNum: d, dateLabel: `${d}-${month}-${year}`, type: "sunday", label: "Sunday", mistakes: [] });
       } else if (dayObj.status === "off" && !hasData) {
-        rows.push({ iso, dateLabel: `${d}-${month}-${year}`, type: "off", label: dayObj.offLabel || "OFF" });
+        rows.push({ iso, dayNum: d, dateLabel: `${d}-${month}-${year}`, type: "off", label: dayObj.offLabel || "OFF", mistakes: [] });
       } else {
-        rows.push({
+        const mistakes = getDayMistakes(dayObj, t);
+        const rowItem = {
           iso,
+          dayNum: d,
           dateLabel: `${d}-${month}-${year}`,
           type: "working",
           hasData,
+          mistakes,
           ...t
-        });
-        if (hasData) grand.workingDays++;
+        };
+        rows.push(rowItem);
+
+        if (hasData) {
+          grand.workingDays++;
+          lastFilledDayNum = d;
+          if (
+            !highestRow ||
+            t.vacutainer > highestRow.vacutainer ||
+            (t.vacutainer === highestRow.vacutainer && t.patients > highestRow.patients)
+          ) {
+            highestRow = rowItem;
+          }
+        }
         MONTHLY_ORDER.forEach((k) => (grand[k] += t[k]));
         grand.vacutainer += t.vacutainer;
         grand.patients += t.patients;
@@ -528,7 +807,42 @@
       }
     }
 
-    return { title: getMonthTitle(ym), ym, rows, grand };
+    // Build month-level mistake alerts (app-only!)
+    const monthAlerts = [];
+    rows.forEach((r) => {
+      if (r.type === "working") {
+        if (r.mistakes && r.mistakes.length) {
+          r.mistakes.forEach((m) => {
+            monthAlerts.push({
+              iso: r.iso,
+              dateLabel: r.dateLabel,
+              severity: m.severity,
+              text: `${r.dateLabel}: ${m.short}`
+            });
+          });
+        } else if (!r.hasData && lastFilledDayNum > 0 && r.dayNum < lastFilledDayNum) {
+          // Blank working day between filled days (maybe missed entry or holiday?)
+          monthAlerts.push({
+            iso: r.iso,
+            dateLabel: r.dateLabel,
+            severity: "warn",
+            text: `${r.dateLabel}: Blank (Data ya OFF?)`
+          });
+        }
+      }
+    });
+
+    const avgPatients = grand.workingDays > 0 ? Math.round(grand.patients / grand.workingDays) : 0;
+    const avgVacutainers = grand.workingDays > 0 ? Math.round(grand.vacutainer / grand.workingDays) : 0;
+
+    return {
+      title: getMonthTitle(ym),
+      ym,
+      rows,
+      grand,
+      personalStats: { avgPatients, avgVacutainers, highestRow },
+      monthAlerts
+    };
   }
 
   function renderMonthlyView() {
@@ -541,6 +855,45 @@
     document.getElementById("mTotalEH").textContent = data.grand.eh;
     document.getElementById("mTotalRFG").textContent = data.grand.rfg;
 
+    // Personal App-Only Stats Card
+    const ps = data.personalStats;
+    document.getElementById("statAvgPt").textContent = data.grand.workingDays > 0 ? ps.avgPatients : "—";
+    document.getElementById("statAvgVac").textContent = data.grand.workingDays > 0 ? ps.avgVacutainers : "—";
+    if (ps.highestRow) {
+      highestDayISO = ps.highestRow.iso;
+      document.getElementById("statHighDate").textContent = ps.highestRow.dateLabel;
+      document.getElementById("statHighMeta").textContent = `${ps.highestRow.patients} Pt • ${ps.highestRow.vacutainer} Tubes`;
+    } else {
+      highestDayISO = null;
+      document.getElementById("statHighDate").textContent = "—";
+      document.getElementById("statHighMeta").textContent = "No data yet";
+    }
+
+    // Monthly Mistake Alerts Box
+    const alertsCard = document.getElementById("monthlyAlertsCard");
+    const alertsList = document.getElementById("monthlyAlertsList");
+    if (data.monthAlerts.length) {
+      document.getElementById("monthlyAlertCount").textContent = data.monthAlerts.length;
+      alertsList.innerHTML = "";
+      data.monthAlerts.forEach((a) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "alert-chip" + (a.severity === "severe" ? " severe" : "");
+        chip.textContent = a.text + " →";
+        chip.addEventListener("click", () => {
+          currentDate = a.iso;
+          outreachDirty = false;
+          switchTab("tab-daily");
+          renderDailyView();
+        });
+        alertsList.appendChild(chip);
+      });
+      alertsCard.style.display = "block";
+    } else {
+      alertsCard.style.display = "none";
+    }
+
+    const alertIsoSet = new Set(data.monthAlerts.map((a) => a.iso));
     const tbody = document.getElementById("monthlyTableBody");
     tbody.innerHTML = "";
 
@@ -555,8 +908,9 @@
         tr.innerHTML = `<td class="sticky-col">${r.dateLabel}</td><td colspan="11" class="off-merged-cell"><span class="off-sticky-label">${escapeHtml(r.label)}</span></td>`;
       } else {
         const showVal = (v) => (r.hasData ? v : "");
+        const warnMark = alertIsoSet.has(r.iso) ? `<span class="warn-dot">⚠️</span>` : "";
         tr.innerHTML = `
-          <td class="sticky-col">${r.dateLabel}</td>
+          <td class="sticky-col">${r.dateLabel}${warnMark}</td>
           <td>${showVal(r.S)}</td>
           <td>${showVal(r.E)}</td>
           <td>${showVal(r.R)}</td>
@@ -573,6 +927,7 @@
 
       tr.addEventListener("click", () => {
         currentDate = r.iso;
+        outreachDirty = false;
         switchTab("tab-daily");
         renderDailyView();
         showToast(`Opened ${r.dateLabel}`);
@@ -597,12 +952,6 @@
         <td>${g.rfg}</td>
       </tr>
     `;
-  }
-
-  function escapeHtml(str) {
-    return String(str || "").replace(/[&<>"']/g, (ch) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    }[ch]));
   }
 
   // ==================== EXPORT OPTIONS MODAL ====================
@@ -663,9 +1012,7 @@
           return;
         }
       } catch (err) {
-        if (err && err.name === "AbortError") {
-          return; // user cancelled share sheet
-        }
+        if (err && err.name === "AbortError") return;
         console.warn("Web Share fallback to download:", err);
       }
     }
@@ -673,7 +1020,7 @@
     showToast(`Downloaded: ${filename}`);
   }
 
-  // ==================== EXCEL (.xlsx) EXPORT WITH DYNAMIC COLUMNS & FORMULAS ====================
+  // ==================== EXCEL (.xlsx) EXPORT (NO personal stats / NO mistake icons) ====================
   async function generateExcel(preferShare = false) {
     if (typeof ExcelJS === "undefined") {
       showToast("Excel library loading, internet check karein");
@@ -682,6 +1029,7 @@
 
     const opts = getExportOptions();
     const data = buildMonthDataset(currentMonthYM);
+    const activeStore = getActiveStore();
     const wb = new ExcelJS.Workbook();
     wb.creator = settings.labName || "OPD Lab Register";
     wb.created = new Date();
@@ -698,8 +1046,8 @@
     }
     const totalCols = headers.length;
     const lastColLetter = colToLetter(totalCols);
+    const accentArgb = activeOpd === "outreach" ? "FF1D4ED8" : "FF0F766E";
 
-    // --- TAB 1: MONTHLY SUMMARY ---
     const ws = wb.addWorksheet("Monthly Summary", {
       pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 1 }
     });
@@ -708,7 +1056,7 @@
     const titleCell = ws.getCell("A1");
     titleCell.value = data.title;
     titleCell.font = { name: "Calibri", size: 15, bold: true, color: { argb: "FFFFFFFF" } };
-    titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F766E" } };
+    titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: accentArgb } };
     titleCell.alignment = { horizontal: "center", vertical: "middle" };
     ws.getRow(1).height = 28;
 
@@ -773,11 +1121,7 @@
         row.height = 20;
         row.eachCell({ includeEmpty: true }, (cell, colNum) => {
           cell.fill = rowFill;
-          cell.font = {
-            name: "Calibri",
-            size: 11,
-            bold: colNum === 1 || colNum >= 9
-          };
+          cell.font = { name: "Calibri", size: 11, bold: colNum === 1 || colNum >= 9 };
           cell.alignment = { horizontal: "center", vertical: "middle" };
           cell.border = thinBorder();
         });
@@ -810,7 +1154,7 @@
     const totalRow = ws.addRow(totalVals);
     totalRow.height = 24;
     totalRow.eachCell((cell) => {
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F766E" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: accentArgb } };
       cell.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
       cell.alignment = { horizontal: "center", vertical: "middle" };
       cell.border = thinBorder();
@@ -818,88 +1162,90 @@
 
     ws.columns = colWidths.map((w) => ({ width: w }));
 
-    // --- TAB 2: DAILY LISTS BREAKDOWN ---
-    const wsDaily = wb.addWorksheet("Daily Lists");
-    let curRow = 1;
-    data.rows.forEach((r) => {
-      if (r.type !== "working") return;
-      const dayObj = daysStore[r.iso];
-      if (!dayObj || !dayObj.lists || !dayObj.lists.length) return;
+    // TAB 2: DAILY LISTS BREAKDOWN (Only for NCI OPD which has multiple lists per day)
+    if (activeOpd === "nci") {
+      const wsDaily = wb.addWorksheet("Daily Lists");
+      let curRow = 1;
+      data.rows.forEach((r) => {
+        if (r.type !== "working") return;
+        const dayObj = activeStore[r.iso];
+        if (!dayObj || !dayObj.lists || !dayObj.lists.length) return;
 
-      const listCount = dayObj.lists.length;
-      const dateTitleRow = wsDaily.getRow(curRow++);
-      dateTitleRow.getCell(1).value = r.dateLabel;
-      dateTitleRow.getCell(1).font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } };
-      dateTitleRow.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
-      for (let i = 0; i < listCount; i++) {
-        const c = dateTitleRow.getCell(2 + i);
-        c.value = `L${i + 1}`;
-        c.font = { bold: true, color: { argb: "FFFFFFFF" } };
-        c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF334155" } };
-        c.alignment = { horizontal: "center" };
-      }
-      const totHdr = dateTitleRow.getCell(2 + listCount);
-      totHdr.value = "Total";
-      totHdr.font = { bold: true, color: { argb: "FFFFFFFF" } };
-      totHdr.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F766E" } };
-      totHdr.alignment = { horizontal: "center" };
-
-      const ptHdr = dateTitleRow.getCell(3 + listCount);
-      ptHdr.value = "Patients";
-      ptHdr.font = { bold: true, color: { argb: "FFFFFFFF" } };
-      ptHdr.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1D4ED8" } };
-      ptHdr.alignment = { horizontal: "center" };
-
-      const blockStart = curRow;
-      DAILY_ORDER.forEach((tube, tIdx) => {
-        const rr = wsDaily.getRow(curRow++);
-        rr.getCell(1).value = tube;
-        rr.getCell(1).font = { bold: true };
-        rr.getCell(1).alignment = { horizontal: "center" };
-        let tubeSum = 0;
-        dayObj.lists.forEach((lst, lIdx) => {
-          const val = num(lst[tube]);
-          tubeSum += val;
-          const cell = rr.getCell(2 + lIdx);
-          cell.value = val || null;
-          cell.alignment = { horizontal: "center" };
-          cell.border = thinBorder();
-        });
-        const endColLetter = colToLetter(1 + listCount);
-        const sumCell = rr.getCell(2 + listCount);
-        sumCell.value = { formula: `SUM(B${blockStart + tIdx}:${endColLetter}${blockStart + tIdx})`, result: tubeSum };
-        sumCell.font = { bold: true };
-        sumCell.alignment = { horizontal: "center" };
-        sumCell.border = thinBorder();
-
-        if (tIdx === 0) {
-          const ptCell = rr.getCell(3 + listCount);
-          ptCell.value = num(dayObj.patients);
-          ptCell.font = { bold: true, color: { argb: "FF1D4ED8" } };
-          ptCell.alignment = { horizontal: "center" };
-          ptCell.border = thinBorder();
+        const listCount = dayObj.lists.length;
+        const dateTitleRow = wsDaily.getRow(curRow++);
+        dateTitleRow.getCell(1).value = r.dateLabel;
+        dateTitleRow.getCell(1).font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } };
+        dateTitleRow.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
+        for (let i = 0; i < listCount; i++) {
+          const c = dateTitleRow.getCell(2 + i);
+          c.value = `L${i + 1}`;
+          c.font = { bold: true, color: { argb: "FFFFFFFF" } };
+          c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF334155" } };
+          c.alignment = { horizontal: "center" };
         }
-        rr.getCell(1).border = thinBorder();
+        const totHdr = dateTitleRow.getCell(2 + listCount);
+        totHdr.value = "Total";
+        totHdr.font = { bold: true, color: { argb: "FFFFFFFF" } };
+        totHdr.fill = { type: "pattern", pattern: "solid", fgColor: { argb: accentArgb } };
+        totHdr.alignment = { horizontal: "center" };
+
+        const ptHdr = dateTitleRow.getCell(3 + listCount);
+        ptHdr.value = "Patients";
+        ptHdr.font = { bold: true, color: { argb: "FFFFFFFF" } };
+        ptHdr.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1D4ED8" } };
+        ptHdr.alignment = { horizontal: "center" };
+
+        const blockStart = curRow;
+        DAILY_ORDER.forEach((tube, tIdx) => {
+          const rr = wsDaily.getRow(curRow++);
+          rr.getCell(1).value = tube;
+          rr.getCell(1).font = { bold: true };
+          rr.getCell(1).alignment = { horizontal: "center" };
+          let tubeSum = 0;
+          dayObj.lists.forEach((lst, lIdx) => {
+            const val = num(lst[tube]);
+            tubeSum += val;
+            const cell = rr.getCell(2 + lIdx);
+            cell.value = val || null;
+            cell.alignment = { horizontal: "center" };
+            cell.border = thinBorder();
+          });
+          const endColLetter = colToLetter(1 + listCount);
+          const sumCell = rr.getCell(2 + listCount);
+          sumCell.value = { formula: `SUM(B${blockStart + tIdx}:${endColLetter}${blockStart + tIdx})`, result: tubeSum };
+          sumCell.font = { bold: true };
+          sumCell.alignment = { horizontal: "center" };
+          sumCell.border = thinBorder();
+
+          if (tIdx === 0) {
+            const ptCell = rr.getCell(3 + listCount);
+            ptCell.value = num(dayObj.patients);
+            ptCell.font = { bold: true, color: { argb: "FF1D4ED8" } };
+            ptCell.alignment = { horizontal: "center" };
+            ptCell.border = thinBorder();
+          }
+          rr.getCell(1).border = thinBorder();
+        });
+
+        const blockEnd = curRow - 1;
+        const sumRow = wsDaily.getRow(curRow++);
+        sumRow.getCell(1).value = "Total";
+        sumRow.getCell(1).font = { bold: true };
+        sumRow.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
+        sumRow.getCell(1).border = thinBorder();
+
+        for (let i = 0; i <= listCount; i++) {
+          const colL = colToLetter(2 + i);
+          const c = sumRow.getCell(2 + i);
+          c.value = { formula: `SUM(${colL}${blockStart}:${colL}${blockEnd})` };
+          c.font = { bold: true };
+          c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
+          c.alignment = { horizontal: "center" };
+          c.border = thinBorder();
+        }
+        curRow++;
       });
-
-      const blockEnd = curRow - 1;
-      const sumRow = wsDaily.getRow(curRow++);
-      sumRow.getCell(1).value = "Total";
-      sumRow.getCell(1).font = { bold: true };
-      sumRow.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
-      sumRow.getCell(1).border = thinBorder();
-
-      for (let i = 0; i <= listCount; i++) {
-        const colL = colToLetter(2 + i);
-        const c = sumRow.getCell(2 + i);
-        c.value = { formula: `SUM(${colL}${blockStart}:${colL}${blockEnd})` };
-        c.font = { bold: true };
-        c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
-        c.alignment = { horizontal: "center" };
-        c.border = thinBorder();
-      }
-      curRow++;
-    });
+    }
 
     const buf = await wb.xlsx.writeBuffer();
     const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -942,7 +1288,7 @@
     }, 250);
   }
 
-  // ==================== CRISP 1-PAGE A4 PDF EXPORT WITH COLUMN TOGGLES & WHATSAPP SHARE ====================
+  // ==================== CRISP 1-PAGE A4 PDF EXPORT (NO personal stats / NO mistake icons) ====================
   async function generatePDF(preferShare = false) {
     if (typeof window.jspdf === "undefined") {
       showToast("PDF library loading, internet check karein");
@@ -953,11 +1299,11 @@
     const data = buildMonthDataset(currentMonthYM);
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    const accentRgb = activeOpd === "outreach" ? [29, 78, 216] : [15, 118, 110];
 
-    // Top Header
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
-    doc.setTextColor(15, 118, 110);
+    doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
     doc.text(data.title, 105, 12, { align: "center" });
 
     if (settings.labName && settings.labName.trim()) {
@@ -1046,14 +1392,10 @@
         fontStyle: "bold",
         fontSize
       },
-      alternateRowStyles: {
-        fillColor: [241, 245, 249]
-      },
-      bodyStyles: {
-        fillColor: [255, 255, 255]
-      },
+      alternateRowStyles: { fillColor: [241, 245, 249] },
+      bodyStyles: { fillColor: [255, 255, 255] },
       footStyles: {
-        fillColor: [15, 118, 110],
+        fillColor: accentRgb,
         textColor: [255, 255, 255],
         fontStyle: "bold",
         fontSize: fontSize + 0.4
@@ -1069,31 +1411,36 @@
 
   // ==================== DIRECT GOOGLE SHEETS SYNC ====================
   async function syncMonthToGoogleSheet(ym, silent = false) {
-    const url = (settings.sheetWebhookUrl || "").trim();
+    const opdSet = getActiveOpdSettings();
+    const url = (opdSet.sheetWebhookUrl || "").trim();
     if (!url) {
       if (!silent) {
-        showToast("Pehle Settings mein Google Sheet URL daalein");
+        showToast(`${OPD_META[activeOpd].label} ke liye Settings mein Sheet URL daalein`);
         switchTab("tab-settings");
       }
       return;
     }
 
     const data = buildMonthDataset(ym);
+    const activeStore = getActiveStore();
     const dailyPayload = [];
-    data.rows.forEach((r) => {
-      if (r.type === "working" && daysStore[r.iso] && daysStore[r.iso].lists && daysStore[r.iso].lists.length) {
-        dailyPayload.push({
-          dateLabel: r.dateLabel,
-          patients: daysStore[r.iso].patients || 0,
-          lists: daysStore[r.iso].lists
-        });
-      }
-    });
+    if (activeOpd === "nci") {
+      data.rows.forEach((r) => {
+        if (r.type === "working" && activeStore[r.iso] && activeStore[r.iso].lists && activeStore[r.iso].lists.length) {
+          dailyPayload.push({
+            dateLabel: r.dateLabel,
+            patients: activeStore[r.iso].patients || 0,
+            lists: activeStore[r.iso].lists
+          });
+        }
+      });
+    }
 
+    // Keep clean separate tab names even on shared Google Sheet
     const payload = {
       title: data.title,
-      ym: data.ym,
-      monthlyRows: data.rows,
+      ym: activeOpd === "outreach" ? `${data.ym} Outreach` : data.ym,
+      monthlyRows: data.rows.map(({ mistakes, dayNum, ...clean }) => clean),
       grand: data.grand,
       dailyBlocks: dailyPayload
     };
@@ -1118,29 +1465,39 @@
 
   // ==================== SETTINGS & BACKUP ====================
   function loadSettingsUI() {
+    const opdLabel = OPD_META[activeOpd].label;
+    const opdSet = getActiveOpdSettings();
+
     document.getElementById("headerTitle").textContent = settings.labName || "OPD Sample Register";
+    document.getElementById("settingsOpdName").textContent = opdLabel;
+    document.getElementById("lblSuffixOpd").textContent = opdLabel;
+    document.getElementById("lblRoomOpd").textContent = opdLabel;
+    document.getElementById("lblSheetOpd").textContent = opdLabel;
+    document.getElementById("lblBackupOpd").textContent = opdLabel;
+
     document.getElementById("setLabName").value = settings.labName || "";
-    document.getElementById("setSuffix").value = settings.registerSuffix || "OPD";
-    document.getElementById("setRoomId").value = settings.roomId || "opd-lab-register";
+    document.getElementById("setSuffix").value = opdSet.registerSuffix || OPD_META[activeOpd].defaultSuffix;
+    document.getElementById("setRoomId").value = opdSet.roomId || OPD_META[activeOpd].defaultRoom;
     document.getElementById("setFirebaseJson").value = settings.firebaseConfigJson || "";
-    document.getElementById("setSheetUrl").value = settings.sheetWebhookUrl || "";
-    document.getElementById("setAutoSyncSheet").checked = !!settings.autoSyncSheet;
-    document.getElementById("btnQuickSyncSheet").style.display = settings.sheetWebhookUrl ? "inline-flex" : "none";
+    document.getElementById("setSheetUrl").value = opdSet.sheetWebhookUrl || "";
+    document.getElementById("setAutoSyncSheet").checked = !!opdSet.autoSyncSheet;
+    document.getElementById("btnQuickSyncSheet").style.display = opdSet.sheetWebhookUrl ? "inline-flex" : "none";
   }
 
   function exportJsonBackup() {
     const backup = {
       app: "OPD_LAB_REGISTER",
-      version: 2,
+      version: 4,
+      opd: activeOpd,
       exportedAt: new Date().toISOString(),
       settings: {
         labName: settings.labName,
-        registerSuffix: settings.registerSuffix
+        registerSuffix: getActiveOpdSettings().registerSuffix
       },
-      days: daysStore
+      days: getActiveStore()
     };
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
-    downloadBlob(blob, `OPD_Lab_Backup_${getTodayISO()}.json`);
+    downloadBlob(blob, `${OPD_META[activeOpd].label.replace(/\s+/g, "_")}_Backup_${getTodayISO()}.json`);
     showToast("JSON Backup downloaded");
   }
 
@@ -1152,30 +1509,32 @@
         const importedDays = parsed.days || parsed;
         if (typeof importedDays !== "object") throw new Error("Invalid file");
 
+        const targetStore = getActiveStore();
         let count = 0;
         for (const [k, v] of Object.entries(importedDays)) {
           if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v) {
-            daysStore[k] = { ...v, date: k, updatedAt: Date.now() };
+            targetStore[k] = { ...v, date: k, updatedAt: Date.now() };
             count++;
           }
         }
         saveLocal();
 
         if (firebaseConnected && db) {
-          const room = (settings.roomId || "opd-lab-register").trim();
+          const room = (getActiveOpdSettings().roomId || OPD_META[activeOpd].defaultRoom).trim();
           const batch = db.batch();
           for (const [k, v] of Object.entries(importedDays)) {
             if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v) {
               const ref = db.collection("lab_rooms").doc(room).collection("days").doc(k);
-              batch.set(ref, daysStore[k]);
+              batch.set(ref, targetStore[k]);
             }
           }
           await batch.commit();
         }
 
+        outreachDirty = false;
         renderDailyView();
         renderMonthlyView();
-        showToast(`${count} days imported successfully!`);
+        showToast(`${count} days imported into ${OPD_META[activeOpd].label}!`);
       } catch (err) {
         console.error(err);
         showToast("Invalid JSON backup file");
@@ -1189,20 +1548,20 @@
       showToast("Pehle Firebase connect karein");
       return;
     }
-    const entries = Object.entries(daysStore);
+    const entries = Object.entries(getActiveStore());
     if (!entries.length) {
       showToast("Upload karne ke liye koi local data nahi hai");
       return;
     }
     try {
-      const room = (settings.roomId || "opd-lab-register").trim();
+      const room = (getActiveOpdSettings().roomId || OPD_META[activeOpd].defaultRoom).trim();
       const batch = db.batch();
       entries.forEach(([k, v]) => {
         const ref = db.collection("lab_rooms").doc(room).collection("days").doc(k);
         batch.set(ref, { ...v, updatedAt: Date.now() });
       });
       await batch.commit();
-      showToast(`${entries.length} days uploaded to Firebase!`);
+      showToast(`${entries.length} days uploaded to Firebase (${OPD_META[activeOpd].label})!`);
     } catch (e) {
       console.error(e);
       showToast("Upload failed — Firestore rules check karein");
@@ -1220,6 +1579,10 @@
   }
 
   function bindEvents() {
+    // Top-bar OPD Switcher
+    document.getElementById("btnOpdNci").addEventListener("click", () => switchOpd("nci"));
+    document.getElementById("btnOpdOutreach").addEventListener("click", () => switchOpd("outreach"));
+
     // Bottom Nav
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
@@ -1230,6 +1593,7 @@
       currentDate = getTodayISO();
       currentMonthYM = currentDate.slice(0, 7);
       editingListId = null;
+      outreachDirty = false;
       renderDailyView();
       renderMonthlyView();
       showToast("Jumped to Today");
@@ -1244,17 +1608,20 @@
     document.getElementById("btnPrevDay").addEventListener("click", () => {
       currentDate = shiftDate(currentDate, -1);
       editingListId = null;
+      outreachDirty = false;
       renderDailyView();
     });
     document.getElementById("btnNextDay").addEventListener("click", () => {
       currentDate = shiftDate(currentDate, 1);
       editingListId = null;
+      outreachDirty = false;
       renderDailyView();
     });
     document.getElementById("dailyDateInput").addEventListener("change", (e) => {
       if (e.target.value) {
         currentDate = e.target.value;
         editingListId = null;
+        outreachDirty = false;
         renderDailyView();
       }
     });
@@ -1267,6 +1634,7 @@
         dayObj.status = st;
         if (st === "sunday") dayObj.offLabel = "Sunday";
         if (st === "off" && (!dayObj.offLabel || dayObj.offLabel === "Sunday")) dayObj.offLabel = "OFF";
+        outreachDirty = false;
         persistDay(dayObj, true);
         renderDailyView();
         renderMonthlyView();
@@ -1276,6 +1644,7 @@
     document.getElementById("btnSwitchWorking").addEventListener("click", () => {
       const dayObj = getOrInitDay(currentDate);
       dayObj.status = "working";
+      outreachDirty = false;
       persistDay(dayObj, true);
       renderDailyView();
       renderMonthlyView();
@@ -1300,6 +1669,7 @@
         dayObj.status = "working";
         dayObj.patients = val;
         persistDay(dayObj, true);
+        renderDailyView();
         renderMonthlyView();
       }, 350);
     });
@@ -1307,7 +1677,17 @@
     // Tube inputs live total + Enter key navigation
     DAILY_ORDER.forEach((k, idx) => {
       const input = document.getElementById("in" + k);
-      input.addEventListener("input", updateLiveListTotal);
+      input.addEventListener("input", () => {
+        if (activeOpd === "outreach") {
+          outreachDirty = true;
+          const savedTag = document.getElementById("outreachSavedTag");
+          savedTag.textContent = "Unsaved";
+          savedTag.className = "saved-tag unsaved";
+          savedTag.style.display = "inline-block";
+          document.getElementById("btnSaveList").textContent = "✓ Save Evening Entry";
+        }
+        updateLiveListTotal();
+      });
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
@@ -1323,8 +1703,9 @@
     document.getElementById("btnSaveList").addEventListener("click", saveCurrentList);
     document.getElementById("btnClearForm").addEventListener("click", clearEntryForm);
     document.getElementById("btnCancelEdit").addEventListener("click", clearEntryForm);
+    document.getElementById("btnClearOutreachDay").addEventListener("click", resetOutreachDay);
 
-    // View toggle (Cards vs Sheet Grid)
+    // View toggle (Cards vs Sheet Grid in NCI OPD)
     document.getElementById("btnViewCards").addEventListener("click", () => {
       dailyListViewMode = "cards";
       document.getElementById("btnViewCards").classList.add("active");
@@ -1336,6 +1717,16 @@
       document.getElementById("btnViewGrid").classList.add("active");
       document.getElementById("btnViewCards").classList.remove("active");
       renderDailyView();
+    });
+
+    // Highest Day Tile Click
+    document.getElementById("statHighestTile").addEventListener("click", () => {
+      if (!highestDayISO) return;
+      currentDate = highestDayISO;
+      outreachDirty = false;
+      switchTab("tab-daily");
+      renderDailyView();
+      showToast(`Highest day: ${formatDisplayDate(highestDayISO)}`);
     });
 
     // Monthly Navigation & Export Modals
@@ -1372,7 +1763,8 @@
     // Settings
     document.getElementById("btnSaveGeneralSettings").addEventListener("click", () => {
       settings.labName = document.getElementById("setLabName").value.trim() || "OPD Sample Register";
-      settings.registerSuffix = document.getElementById("setSuffix").value.trim() || "OPD";
+      getActiveOpdSettings().registerSuffix =
+        document.getElementById("setSuffix").value.trim() || OPD_META[activeOpd].defaultSuffix;
       saveLocal();
       loadSettingsUI();
       renderMonthlyView();
@@ -1380,7 +1772,8 @@
     });
 
     document.getElementById("btnSaveFirebase").addEventListener("click", () => {
-      settings.roomId = document.getElementById("setRoomId").value.trim() || "opd-lab-register";
+      getActiveOpdSettings().roomId =
+        document.getElementById("setRoomId").value.trim() || OPD_META[activeOpd].defaultRoom;
       settings.firebaseConfigJson = document.getElementById("setFirebaseJson").value.trim();
       saveLocal();
       initFirebase();
@@ -1390,15 +1783,16 @@
     document.getElementById("btnPushLocalToCloud").addEventListener("click", pushAllLocalToCloud);
 
     document.getElementById("btnSaveSheetSettings").addEventListener("click", () => {
-      settings.sheetWebhookUrl = document.getElementById("setSheetUrl").value.trim();
-      settings.autoSyncSheet = document.getElementById("setAutoSyncSheet").checked;
+      const opdSet = getActiveOpdSettings();
+      opdSet.sheetWebhookUrl = document.getElementById("setSheetUrl").value.trim();
+      opdSet.autoSyncSheet = document.getElementById("setAutoSyncSheet").checked;
       saveLocal();
       loadSettingsUI();
-      showToast("Google Sheet sync saved");
+      showToast(`${OPD_META[activeOpd].label} Sheet sync saved`);
     });
 
     document.getElementById("btnTestSheetSync").addEventListener("click", () => {
-      settings.sheetWebhookUrl = document.getElementById("setSheetUrl").value.trim();
+      getActiveOpdSettings().sheetWebhookUrl = document.getElementById("setSheetUrl").value.trim();
       saveLocal();
       syncMonthToGoogleSheet(currentMonthYM, false);
     });
@@ -1414,6 +1808,7 @@
 
   // ==================== INIT ====================
   loadLocal();
+  applyOpdTheme();
   loadSettingsUI();
   bindEvents();
   initFirebase();
