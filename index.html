@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>OPD Lab Sample Register</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=6" />
+  <link rel="stylesheet" href="style.css?v=7" />
   <!-- ExcelJS for styled .xlsx export with real formulas & alternating grey/white rows -->
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <!-- jsPDF + AutoTable for crisp 1-page A4 PDF export -->
@@ -267,6 +267,53 @@
         </div>
       </div>
 
+      <!-- APP-ONLY ADVANCE STATS CARD (Never exported to PDF / Excel / Sheet) -->
+      <div class="card advance-stats-card" id="advanceStatsCard">
+        <div class="stats-top-row">
+          <span class="stats-title">📊 Advance Stats • <span id="advOpdLabel">NCI OPD</span></span>
+          <span class="app-only-pill">Only in App</span>
+        </div>
+        <div class="adv-range" role="tablist" aria-label="Advance stats range">
+          <button type="button" class="adv-range-btn active" data-adv-range="month">Is Mahina</button>
+          <button type="button" class="adv-range-btn" data-adv-range="3m">Pichhle 3 Mahine</button>
+          <button type="button" class="adv-range-btn" data-adv-range="all">Saara Data</button>
+        </div>
+        <div class="adv-note" id="advNote"></div>
+        <div class="adv-summary" id="advSummary"></div>
+
+        <div class="adv-section">
+          <h4>Kis din sabse zyada load?</h4>
+          <div id="advWeekday"></div>
+        </div>
+
+        <div class="adv-section">
+          <h4>Date-wise Patient vs Sample</h4>
+          <div class="adv-legend">
+            <span><i class="adv-dot adv-dot-tubes"></i>Sample (tubes)</span>
+            <span><i class="adv-dot adv-dot-patients"></i>Patient</span>
+          </div>
+          <div id="advGraph"></div>
+          <div id="advGraphDetail"></div>
+        </div>
+
+        <div class="adv-section">
+          <h4>Top 5 Heavy Days</h4>
+          <div id="advTopDays"></div>
+          <div id="advLightest"></div>
+        </div>
+
+        <div class="adv-section">
+          <h4>Pichhle Mahine Se Compare</h4>
+          <div id="advCompare"></div>
+        </div>
+
+        <div class="adv-section">
+          <h4>Tube-wise Load</h4>
+          <div id="advTubes"></div>
+          <div class="adv-tube-summary" id="advTubeSummary"></div>
+        </div>
+      </div>
+
       <!-- Export & Sync Actions -->
       <div class="export-bar">
         <button class="btn btn-excel" id="btnExportExcel">
@@ -510,6 +557,6 @@
   <!-- TOAST -->
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

@@ -1,6 +1,9 @@
 // ============================================================
-// OPD LAB SAMPLE REGISTER v6 — ONE-HAND FAST ENTRY EDITION
-// New in v6:
+// OPD LAB SAMPLE REGISTER v7 — ADVANCE STATS EDITION
+// New in v7: App-only Advance Stats in Monthly tab (weekday pattern,
+// date-wise graph, top 5 heavy days, month comparison, tube-wise load).
+// Calculated from existing entries; exports and Firebase data unchanged.
+// v6:
 // 1. Entry Screen Order: Row 1 (S, E, H, P) | Row 2 (R, F, G, Clear)
 //    (Excel, PDF, Monthly Table & Google Sheets stay 100% UNCHANGED!)
 // 2. Auto-Hiding Top Header + Slim 1-Line Sticky Entry Bar
@@ -99,6 +102,8 @@
   let outreachDirty = false;
   let ptDebounce = null;
   let activeTabId = "tab-daily";
+  let advanceRange = "month"; // month | 3m | all
+  let advanceSelectedISO = null;
 
   // Custom Keypad State
   let keypadOpen = false;
@@ -1141,6 +1146,315 @@
     };
   }
 
+  // ==================== ADVANCE STATS (APP-ONLY, READ-ONLY) ====================
+  // Calculated on the phone from existing date-wise entries.
+  // No new stored data, no extra Firebase reads/writes, never exported.
+  function advFmt1(v) {
+    if (v === null || v === undefined || !isFinite(v)) return "—";
+    const r = Math.round(v * 10) / 10;
+    return Number.isInteger(r) ? String(r) : r.toFixed(1);
+  }
+
+  function advPctChange(cur, prev) {
+    if (!prev) return null;
+    return ((cur - prev) / prev) * 100;
+  }
+
+  function advPctHtml(cur, prev) {
+    const pct = advPctChange(cur, prev);
+    if (pct === null) return '<span class="adv-pct adv-pct-na">—</span>';
+    const cls = pct > 0.05 ? "adv-pct-up" : pct < -0.05 ? "adv-pct-down" : "adv-pct-flat";
+    const arrow = pct > 0.05 ? "▲" : pct < -0.05 ? "▼" : "•";
+    const sign = pct > 0.05 ? "+" : "";
+    return `<span class="adv-pct ${cls}">${arrow} ${sign}${advFmt1(pct)}%</span>`;
+  }
+
+  function advDayRecord(iso) {
+    const stored = getActiveStore()[iso] || null;
+    const dayObj = stored || getOrInitDay(iso);
+    const t = computeDayTotals(dayObj);
+    const dt = parseISO(iso);
+    return {
+      iso,
+      ym: iso.slice(0, 7),
+      dayNum: dt.getDate(),
+      weekday: dt.getDay(),
+      status: dayObj.status || (dt.getDay() === 0 ? "sunday" : "working"),
+      offLabel: dayObj.offLabel || "",
+      hasData: t.vacutainer > 0 || t.patients > 0,
+      ...t
+    };
+  }
+
+  // Entered days only: Sunday / OFF / blank dates carry no data and are excluded.
+  // A Sunday or OFF date with data entered counts, matching the monthly totals.
+  function advEnteredDays(ymFrom, ymTo) {
+    return Object.keys(getActiveStore())
+      .filter((iso) => /^\d{4}-\d{2}-\d{2}$/.test(iso))
+      .filter((iso) => {
+        const ym = iso.slice(0, 7);
+        return (!ymFrom || ym >= ymFrom) && (!ymTo || ym <= ymTo);
+      })
+      .map(advDayRecord)
+      .filter((d) => d.hasData)
+      .sort((a, b) => (a.iso < b.iso ? -1 : a.iso > b.iso ? 1 : 0));
+  }
+
+  function advSummarize(days) {
+    const s = {
+      days: days.length,
+      patients: 0, vacutainer: 0, eh: 0, rfg: 0,
+      patientDays: 0, tubeDays: 0, completeDays: 0, incompleteDays: 0,
+      completePatients: 0, completeTubes: 0,
+      tubes: { S: 0, E: 0, R: 0, F: 0, G: 0, H: 0, P: 0 }
+    };
+    days.forEach((d) => {
+      s.patients += d.patients;
+      s.vacutainer += d.vacutainer;
+      s.eh += d.eh;
+      s.rfg += d.rfg;
+      MONTHLY_ORDER.forEach((k) => { s.tubes[k] += d[k]; });
+      if (d.patients > 0) s.patientDays++;
+      if (d.vacutainer > 0) s.tubeDays++;
+      if (d.patients > 0 && d.vacutainer > 0) {
+        s.completeDays++;
+        s.completePatients += d.patients;
+        s.completeTubes += d.vacutainer;
+      } else {
+        s.incompleteDays++;
+      }
+    });
+    s.avgPatients = s.patientDays ? s.patients / s.patientDays : null;
+    s.avgTubes = s.tubeDays ? s.vacutainer / s.tubeDays : null;
+    s.tubesPerPatient = s.completePatients ? s.completeTubes / s.completePatients : null;
+    return s;
+  }
+
+  function buildAdvanceStats() {
+    const ymTo = currentMonthYM;
+    const ymFrom = advanceRange === "month" ? ymTo
+      : advanceRange === "3m" ? shiftMonth(ymTo, -2)
+      : null;
+    const rangeDays = advEnteredDays(ymFrom, ymTo);
+    const summary = advSummarize(rangeDays);
+
+    // Weekday pattern (Monday..Saturday, Sunday only when it has data)
+    const weekdayOrder = [1, 2, 3, 4, 5, 6];
+    if (rangeDays.some((d) => d.weekday === 0)) weekdayOrder.push(0);
+    const weekdays = weekdayOrder.map((wd) => {
+      const days = rangeDays.filter((d) => d.weekday === wd);
+      const s = advSummarize(days);
+      return { weekday: wd, name: WEEKDAYS[wd], days: days.length, avgPatients: s.avgPatients, avgTubes: s.avgTubes };
+    });
+    let heaviestWeekday = null;
+    weekdays.forEach((w) => {
+      if (w.avgTubes === null) return;
+      if (!heaviestWeekday || w.avgTubes > heaviestWeekday.avgTubes ||
+          (w.avgTubes === heaviestWeekday.avgTubes && (w.avgPatients || 0) > (heaviestWeekday.avgPatients || 0))) {
+        heaviestWeekday = w;
+      }
+    });
+
+    // Top 5 heavy days + lightest entered working day (tubes must be entered)
+    const tubeDays = rangeDays.filter((d) => d.vacutainer > 0);
+    const topDays = [...tubeDays]
+      .sort((a, b) => b.vacutainer - a.vacutainer || b.patients - a.patients || (a.iso < b.iso ? -1 : 1))
+      .slice(0, 5);
+    const lightestDay = tubeDays.length
+      ? [...tubeDays].sort((a, b) => a.vacutainer - b.vacutainer || a.patients - b.patients || (a.iso < b.iso ? -1 : 1))[0]
+      : null;
+
+    // Fair month comparison: selected month vs previous month up to the same date number.
+    const curMonthDays = advEnteredDays(ymTo, ymTo);
+    const cutoffDay = curMonthDays.length ? Math.max(...curMonthDays.map((d) => d.dayNum)) : 0;
+    const prevYM = shiftMonth(ymTo, -1);
+    const prevCutoff = Math.min(cutoffDay, getDaysInMonth(prevYM));
+    const curCutoffDays = curMonthDays.filter((d) => d.dayNum <= cutoffDay);
+    const prevCutoffDays = cutoffDay
+      ? advEnteredDays(prevYM, prevYM).filter((d) => d.dayNum <= prevCutoff)
+      : [];
+    const curCompare = advSummarize(curCutoffDays);
+    const prevCompare = advSummarize(prevCutoffDays);
+
+    // Tube-wise load for the range; growth is this month vs previous month (same date number).
+    const tubes = MONTHLY_ORDER.map((k) => {
+      const total = summary.tubes[k];
+      return {
+        key: k,
+        name: FIELD_META[k].label,
+        total,
+        share: summary.vacutainer ? (total / summary.vacutainer) * 100 : null,
+        avgPerDay: summary.tubeDays ? total / summary.tubeDays : null,
+        curMonth: curCompare.tubes[k],
+        prevMonth: prevCompare.tubes[k],
+        growth: advPctChange(curCompare.tubes[k], prevCompare.tubes[k])
+      };
+    });
+    let fastestTube = null;
+    tubes.forEach((t) => {
+      if (t.growth === null || t.growth <= 0 || t.curMonth === 0) return;
+      if (!fastestTube || t.growth > fastestTube.growth) fastestTube = t;
+    });
+
+    // Graph rows: every calendar date of the selected month.
+    const totalDays = getDaysInMonth(ymTo);
+    const graphRows = [];
+    for (let d = 1; d <= totalDays; d++) {
+      graphRows.push(advDayRecord(`${ymTo}-${String(d).padStart(2, "0")}`));
+    }
+
+    return {
+      ymFrom, ymTo, prevYM, cutoffDay, prevCutoff,
+      rangeDays, summary, weekdays, heaviestWeekday,
+      topDays, lightestDay, curCompare, prevCompare,
+      tubes, fastestTube, graphRows
+    };
+  }
+
+  function advRangeLabel(stats) {
+    const monthName = (ym) => {
+      const [y, m] = ym.split("-").map(Number);
+      return `${MONTH_NAMES[m - 1]} ${y}`;
+    };
+    if (advanceRange === "month") return monthName(stats.ymTo);
+    if (advanceRange === "3m") return `${monthName(stats.ymFrom)} – ${monthName(stats.ymTo)}`;
+    return `${monthName(stats.ymTo)} tak ka saara data`;
+  }
+
+  function renderAdvanceStats() {
+    const card = document.getElementById("advanceStatsCard");
+    if (!card) return;
+    const stats = buildAdvanceStats();
+    const s = stats.summary;
+
+    document.getElementById("advOpdLabel").textContent = OPD_META[activeOpd].label;
+    card.querySelectorAll("[data-adv-range]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.advRange === advanceRange);
+    });
+
+    const notes = [`${advRangeLabel(stats)} • ${s.days} entered working day${s.days === 1 ? "" : "s"}`];
+    if (s.days > 0 && s.days < 3) notes.push("abhi data kam hai, pattern pakka nahi");
+    if (s.incompleteDays > 0) notes.push(`${s.incompleteDays} din incomplete (patient ya sample missing)`);
+    document.getElementById("advNote").textContent = notes.join(" • ");
+
+    const peak = stats.topDays[0] || null;
+    const peakRatio = peak && peak.patients > 0 ? peak.vacutainer / peak.patients : null;
+    document.getElementById("advSummary").innerHTML = `
+      <div class="adv-tile"><span>Working Days</span><strong>${s.days}</strong><small>entered</small></div>
+      <div class="adv-tile"><span>Tubes / Patient</span><strong>${advFmt1(s.tubesPerPatient)}</strong><small>${s.completeDays} complete din</small></div>
+      <div class="adv-tile"><span>Heavy Day Ratio</span><strong>${advFmt1(peakRatio)}</strong><small>${peak ? formatDisplayDate(peak.iso) : "data nahi"}</small></div>`;
+
+    // Weekday pattern
+    const maxAvgTubes = Math.max(0, ...stats.weekdays.map((w) => w.avgTubes || 0));
+    document.getElementById("advWeekday").innerHTML = s.days === 0
+      ? '<div class="adv-empty">Is range mein abhi koi entry nahi hai.</div>'
+      : stats.weekdays.map((w) => `
+        <div class="adv-week-row${stats.heaviestWeekday && w.weekday === stats.heaviestWeekday.weekday ? " adv-week-heavy" : ""}">
+          <span class="adv-week-name">${w.name.slice(0, 3)}${stats.heaviestWeekday && w.weekday === stats.heaviestWeekday.weekday ? " 🏆" : ""}</span>
+          <span class="adv-bar-track"><span class="adv-bar-fill" style="width:${maxAvgTubes && w.avgTubes ? Math.max(4, (w.avgTubes / maxAvgTubes) * 100) : 0}%"></span></span>
+          <span class="adv-week-nums">${w.days ? `${advFmt1(w.avgPatients)} Pt • ${advFmt1(w.avgTubes)} Tubes` : "—"}<small>${w.days} din</small></span>
+        </div>`).join("");
+
+    // Date-wise graph (plain SVG, no library)
+    if (!advanceSelectedISO || advanceSelectedISO.slice(0, 7) !== currentMonthYM) {
+      const entered = stats.graphRows.filter((d) => d.hasData);
+      const heaviest = entered.length
+        ? [...entered].sort((a, b) => b.vacutainer - a.vacutainer || b.patients - a.patients)[0]
+        : null;
+      advanceSelectedISO = heaviest ? heaviest.iso : null;
+    }
+    const W = 340, H = 158, plotX = 30, plotW = W - plotX - 6, plotY = 14, plotH = 108;
+    const maxVal = Math.max(1, ...stats.graphRows.map((d) => Math.max(d.vacutainer, d.patients)));
+    const slot = plotW / stats.graphRows.length;
+    const yFor = (v) => plotY + plotH - (v / maxVal) * plotH;
+    let svg = `<svg class="adv-graph" viewBox="0 0 ${W} ${H}" role="img" aria-label="Date-wise patient and sample graph">`;
+    [0, 0.5, 1].forEach((f) => {
+      const y = yFor(maxVal * f);
+      svg += `<line x1="${plotX}" y1="${y}" x2="${plotX + plotW}" y2="${y}" class="adv-grid-line"></line>`;
+      svg += `<text x="${plotX - 4}" y="${y + 3}" text-anchor="end" class="adv-axis-text">${Math.round(maxVal * f)}</text>`;
+    });
+    stats.graphRows.forEach((d, i) => {
+      const x = plotX + i * slot;
+      const barW = Math.max(2, slot * 0.62);
+      const barX = x + (slot - barW) / 2;
+      if (d.vacutainer > 0) {
+        svg += `<rect x="${barX.toFixed(1)}" y="${yFor(d.vacutainer).toFixed(1)}" width="${barW.toFixed(1)}" height="${(plotY + plotH - yFor(d.vacutainer)).toFixed(1)}" rx="1.5" class="adv-bar${d.iso === advanceSelectedISO ? " adv-bar-selected" : ""}"></rect>`;
+      }
+      if ([1, 5, 10, 15, 20, 25, stats.graphRows.length].includes(d.dayNum)) {
+        svg += `<text x="${(x + slot / 2).toFixed(1)}" y="${plotY + plotH + 16}" text-anchor="middle" class="adv-axis-text">${d.dayNum}</text>`;
+      }
+    });
+    const ptPoints = stats.graphRows
+      .map((d, i) => ({ d, x: plotX + i * slot + slot / 2 }))
+      .filter((p) => p.d.patients > 0);
+    if (ptPoints.length > 1) {
+      svg += `<polyline points="${ptPoints.map((p) => `${p.x.toFixed(1)},${yFor(p.d.patients).toFixed(1)}`).join(" ")}" class="adv-pt-line"></polyline>`;
+    }
+    ptPoints.forEach((p) => {
+      svg += `<circle cx="${p.x.toFixed(1)}" cy="${yFor(p.d.patients).toFixed(1)}" r="2.4" class="adv-pt-dot"></circle>`;
+    });
+    stats.graphRows.forEach((d, i) => {
+      svg += `<rect x="${(plotX + i * slot).toFixed(1)}" y="${plotY}" width="${slot.toFixed(1)}" height="${plotH + 8}" fill="transparent" data-graph-iso="${d.iso}"></rect>`;
+    });
+    svg += "</svg>";
+    document.getElementById("advGraph").innerHTML = svg;
+
+    const sel = advanceSelectedISO ? advDayRecord(advanceSelectedISO) : null;
+    document.getElementById("advGraphDetail").innerHTML = sel
+      ? `<div class="adv-graph-detail">
+           <span><strong>${formatDisplayDate(sel.iso)}</strong> (${WEEKDAYS[sel.weekday]}) • ${sel.patients} Patient • ${sel.vacutainer} Sample${sel.hasData ? "" : ` • ${escapeHtml(sel.status === "off" ? (sel.offLabel || "OFF") : sel.status === "sunday" ? "Sunday" : "Blank")}`}</span>
+           <button type="button" class="adv-open-btn" data-open-iso="${sel.iso}">Din kholo</button>
+         </div>`
+      : '<div class="adv-empty">Is mahine abhi koi entry nahi hai.</div>';
+
+    // Top 5 + lightest
+    const dayRow = (d, rank) => `
+      <button type="button" class="adv-day-row" data-open-iso="${d.iso}">
+        <span class="adv-rank">${rank}</span>
+        <span class="adv-day-main"><strong>${formatDisplayDate(d.iso)}</strong><small>${WEEKDAYS[d.weekday]}</small></span>
+        <span class="adv-day-nums">${d.patients} Pt • ${d.vacutainer} Tubes<small>${d.patients > 0 ? advFmt1(d.vacutainer / d.patients) + " tubes/patient" : "patient missing"}</small></span>
+      </button>`;
+    document.getElementById("advTopDays").innerHTML = stats.topDays.length
+      ? stats.topDays.map((d, i) => dayRow(d, i + 1)).join("")
+      : '<div class="adv-empty">Sample wali entry abhi nahi hai.</div>';
+    document.getElementById("advLightest").innerHTML = stats.lightestDay
+      ? `<div class="adv-lightest"><span>🌿 Sabse halka working day</span>${dayRow(stats.lightestDay, "•")}</div>`
+      : "";
+
+    // Previous-month comparison
+    const cur = stats.curCompare, prev = stats.prevCompare;
+    const compareTile = (label, curVal, prevVal, fmt) => `
+      <div class="adv-compare-tile">
+        <span>${label}</span>
+        <strong>${fmt(curVal)}</strong>
+        <small>pichhla: ${fmt(prevVal)}</small>
+        ${advPctHtml(curVal || 0, prevVal || 0)}
+      </div>`;
+    document.getElementById("advCompare").innerHTML = stats.cutoffDay === 0
+      ? '<div class="adv-empty">Is mahine entry hogi tabhi compare hoga.</div>'
+      : `<div class="adv-compare-note">Is mahina ${stats.cutoffDay} date tak (${cur.days} din) vs pichhla mahina ${stats.prevCutoff} date tak (${prev.days} din)</div>
+         <div class="adv-compare-grid">
+           ${compareTile("Total Patient", cur.patients, prev.patients, (v) => String(v))}
+           ${compareTile("Total Sample", cur.vacutainer, prev.vacutainer, (v) => String(v))}
+           ${compareTile("Avg Patient / Din", cur.avgPatients, prev.avgPatients, advFmt1)}
+           ${compareTile("Avg Sample / Din", cur.avgTubes, prev.avgTubes, advFmt1)}
+         </div>`;
+
+    // Tube-wise load
+    document.getElementById("advTubes").innerHTML = s.vacutainer === 0
+      ? '<div class="adv-empty">Is range mein sample entry abhi nahi hai.</div>'
+      : stats.tubes.map((t) => `
+        <div class="adv-tube-row${stats.fastestTube && t.key === stats.fastestTube.key ? " adv-tube-fast" : ""}">
+          <span class="adv-tube-name"><strong>${t.key}</strong><small>${escapeHtml(t.name.split("•")[1] ? t.name.split("•")[1].trim() : "")}${stats.fastestTube && t.key === stats.fastestTube.key ? " 🚀" : ""}</small></span>
+          <span class="adv-bar-track"><span class="adv-bar-fill adv-bar-tube" style="width:${t.share ? Math.max(3, t.share) : 0}%"></span></span>
+          <span class="adv-tube-nums">${t.total} • ${advFmt1(t.share)}%<small>${advFmt1(t.avgPerDay)}/din</small></span>
+          ${advPctHtml(t.curMonth, t.prevMonth)}
+        </div>`).join("");
+    document.getElementById("advTubeSummary").textContent = s.vacutainer
+      ? `E+H: ${s.eh} (${advFmt1((s.eh / s.vacutainer) * 100)}%) • R+F+G: ${s.rfg} (${advFmt1((s.rfg / s.vacutainer) * 100)}%) • Badlav is mahina vs pichhla mahina, utni hi date tak`
+      : "";
+  }
+
   function renderMonthlyView() {
     const data = buildMonthDataset(currentMonthYM);
     document.getElementById("monthlyTitleDisplay").textContent = data.title;
@@ -1163,6 +1477,8 @@
       document.getElementById("statHighDate").textContent = "—";
       document.getElementById("statHighMeta").textContent = "No data yet";
     }
+
+    renderAdvanceStats();
 
     const alertsCard = document.getElementById("monthlyAlertsCard");
     const alertsList = document.getElementById("monthlyAlertsList");
@@ -2089,6 +2405,30 @@
       switchTab("tab-daily");
       renderDailyView();
       showToast(`Highest day: ${formatDisplayDate(highestDayISO)}`);
+    });
+
+    // Advance Stats: range switch, graph date tap, open-a-day (one delegated listener)
+    document.getElementById("advanceStatsCard").addEventListener("click", (e) => {
+      const rangeBtn = e.target.closest("[data-adv-range]");
+      if (rangeBtn) {
+        advanceRange = rangeBtn.dataset.advRange;
+        renderMonthlyView();
+        return;
+      }
+      const graphRect = e.target.closest("[data-graph-iso]");
+      if (graphRect) {
+        advanceSelectedISO = graphRect.dataset.graphIso;
+        renderMonthlyView();
+        return;
+      }
+      const openBtn = e.target.closest("[data-open-iso]");
+      if (openBtn) {
+        currentDate = openBtn.dataset.openIso;
+        outreachDirty = false;
+        switchTab("tab-daily");
+        renderDailyView();
+        showToast(`Opened ${formatDisplayDate(currentDate)}`);
+      }
     });
 
     // Monthly Navigation & Export Modals
