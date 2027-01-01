@@ -1,5 +1,5 @@
 // ============================================================
-// OPD LAB SAMPLE REGISTER v8 — FAST ENTRY EDITION
+// OPD LAB SAMPLE REGISTER v9 — FIXED LAYOUT EDITION
 // New in v8: Stats at the very bottom of Monthly tab, bigger keypad
 // without C/Prev, every save returns to S, undo reopens last list in edit mode.
 // v7: App-only Advance Stats in Monthly tab (weekday pattern,
@@ -304,18 +304,12 @@
 
   function scrollEntryCardAboveKeypad(fieldKey) {
     setTimeout(() => {
-      if (fieldKey === "patient") {
-        const box = document.getElementById("kpiPatientBox");
-        if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
-        return;
-      }
-      const card = document.getElementById("entryFormCard");
-      if (!card) return;
-      const rect = card.getBoundingClientRect();
-      const targetTop = 48; // sits right below the 40px slim mini-bar!
-      const delta = rect.top - targetTop;
+      const main = document.getElementById("mainContainer");
+      const target = document.getElementById(fieldKey === "patient" ? "kpiPatientBox" : "entryFormCard");
+      if (!main || !target) return;
+      const delta = target.getBoundingClientRect().top - main.getBoundingClientRect().top - 8;
       if (Math.abs(delta) > 12) {
-        window.scrollBy({ top: delta, behavior: "smooth" });
+        main.scrollBy({ top: delta, behavior: "smooth" });
       }
     }, 45);
   }
@@ -2230,13 +2224,14 @@
       currentMonthYM = currentDate.slice(0, 7);
       renderMonthlyView();
     }
-    window.scrollTo({ top: 0, behavior: "instant" });
+    const mainEl = document.getElementById("mainContainer");
+    if (mainEl) mainEl.scrollTop = 0;
     updateMiniStickyBar();
   }
 
   function bindEvents() {
     // Scroll listener for slim mini sticky bar
-    window.addEventListener("scroll", updateMiniStickyBar, { passive: true });
+    document.getElementById("mainContainer").addEventListener("scroll", updateMiniStickyBar, { passive: true });
 
     // Top-bar OPD Switcher
     document.getElementById("btnOpdNci").addEventListener("click", () => switchOpd("nci"));

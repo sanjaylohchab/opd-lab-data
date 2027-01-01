@@ -30,17 +30,20 @@ body.mode-outreach {
   -webkit-tap-highlight-color: transparent;
 }
 
+html, body {
+  height: 100%;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
   background: var(--bg);
   color: var(--text);
-  padding-bottom: 86px;
-  min-height: 100vh;
-}
-
-/* Extra bottom scroll room when Fast Keypad is open so ALL 7 boxes stay cleanly visible above it */
-body.keypad-open {
-  padding-bottom: 368px;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 /* ==================== SLIM FLOATING MINI-BAR (ON SCROLL / ENTRY) ==================== */
@@ -110,6 +113,8 @@ body.keypad-open {
 
 /* ==================== MAIN TOP HEADER (SCROLLS AWAY CLEANLY) ==================== */
 .app-header {
+  flex: 0 0 auto;
+  order: 1;
   position: relative;
   z-index: 30;
   background: linear-gradient(135deg, var(--primary), var(--primary-dark));
@@ -216,9 +221,16 @@ body.keypad-open {
 
 /* MAIN */
 .main-container {
+  order: 2;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   max-width: 960px;
   margin: 0 auto;
   padding: 12px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 .tab-panel {
@@ -651,31 +663,27 @@ body.mode-outreach .kpi-box.kpi-primary {
 
 /* ==================== NATIVE iOS-STYLE DOCKED BOTTOM FAST KEYPAD ==================== */
 .fast-keypad {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 80;
-  background: rgba(209, 213, 219, 0.96);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  order: 3;
+  flex: 0 0 auto;
+  display: none;
+  background: #d6dae1;
   border-top: 1px solid rgba(15, 23, 42, 0.12);
   border-radius: 16px 16px 0 0;
   box-shadow: 0 -8px 30px rgba(15, 23, 42, 0.18);
-  padding: 8px 8px calc(12px + env(safe-area-inset-bottom));
+  padding: 8px 8px 10px;
   -webkit-touch-callout: none;
-  transform: translateY(110%);
-  opacity: 0;
-  pointer-events: none;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
   user-select: none;
   -webkit-user-select: none;
 }
 
 .fast-keypad.open {
-  transform: translateY(0);
-  opacity: 1;
-  pointer-events: auto;
+  display: block;
+  animation: kpSlideUp 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes kpSlideUp {
+  from { transform: translateY(24px); opacity: 0.4; }
+  to { transform: translateY(0); opacity: 1; }
 }
 
 .kp-toolbar {
@@ -1247,9 +1255,8 @@ body.mode-outreach .kpi-box.kpi-primary {
 
 /* BOTTOM NAV */
 .bottom-nav {
-  position: fixed;
-  bottom: 0; left: 0; right: 0;
-  z-index: 50;
+  order: 4;
+  flex: 0 0 auto;
   background: #fff;
   border-top: 1px solid var(--border);
   display: grid;
@@ -1286,7 +1293,8 @@ body.mode-outreach .kpi-box.kpi-primary {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
 }
 body.keypad-open .toast {
-  bottom: 332px;
+  bottom: auto;
+  top: 118px;
 }
 .toast.show {
   opacity: 1;
