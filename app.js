@@ -1,6 +1,8 @@
 // ============================================================
-// OPD LAB SAMPLE REGISTER v7 — ADVANCE STATS EDITION
-// New in v7: App-only Advance Stats in Monthly tab (weekday pattern,
+// OPD LAB SAMPLE REGISTER v8 — FAST ENTRY EDITION
+// New in v8: Stats at the very bottom of Monthly tab, bigger keypad
+// without C/Prev, every save returns to S, undo reopens last list in edit mode.
+// v7: App-only Advance Stats in Monthly tab (weekday pattern,
 // date-wise graph, top 5 heavy days, month comparison, tube-wise load).
 // Calculated from existing entries; exports and Firebase data unchanged.
 // v6:
@@ -104,6 +106,10 @@
   let activeTabId = "tab-daily";
   let advanceRange = "month"; // month | 3m | all
   let advanceSelectedISO = null;
+  let lastSavedList = null; // { opd, date, listId, name } for undo-into-edit
+  let undoEditTimer = null;
+  let kpBackHoldTimer = null;
+  let kpBackHoldFired = false;
 
   // Custom Keypad State
   let keypadOpen = false;
@@ -270,13 +276,23 @@
 
     const meta = FIELD_META[fieldKey];
     if (meta) {
-      document.getElementById("kpActiveLabel").textContent = meta.label;
+      const inp = document.getElementById(meta.id);
+      const val = inp && inp.value ? inp.value : "0";
+      document.getElementById("kpActiveLabel").textContent = `${meta.label} • ${val}`;
       document.getElementById("kpActiveDot").style.background = meta.color;
+    }
+
+    const nextBtn = document.getElementById("kpNextBtn");
+    if (nextBtn) {
+      const saveOnNext = fieldKey === "G" &&
+        (activeOpd !== "outreach" || num(document.getElementById("dayPatientInput").value) > 0);
+      nextBtn.textContent = saveOnNext ? (editingListId ? "✓ Update" : "✓ Save") : "Next →";
+      nextBtn.classList.toggle("kp-next-save", saveOnNext);
     }
 
     const saveBtn = document.getElementById("kpSaveBtn");
     if (fieldKey === "patient") {
-      saveBtn.textContent = "✓ Done";
+      saveBtn.textContent = "✓ Patient Save";
     } else if (activeOpd === "outreach") {
       saveBtn.textContent = "✓ Save Day";
     } else if (editingListId) {
@@ -329,6 +345,34 @@
     updateMiniStickyBar();
   }
 
+  // After any save, the next list starts at S with entry ready.
+  function readyForNextList() {
+    if (settings.useCustomKeypad !== false) {
+      openFastKeypad("S");
+    } else {
+      const inp = document.getElementById("inS");
+      if (inp) inp.focus();
+    }
+  }
+
+  function hideUndoEdit() {
+    lastSavedList = null;
+    if (undoEditTimer) { clearTimeout(undoEditTimer); undoEditTimer = null; }
+    const btn = document.getElementById("btnUndoEdit");
+    if (btn) btn.style.display = "none";
+  }
+
+  // Undo never deletes: it reopens the just-saved list in edit mode.
+  function showUndoEdit(listId, name) {
+    lastSavedList = { opd: activeOpd, date: currentDate, listId, name };
+    const btn = document.getElementById("btnUndoEdit");
+    if (!btn) return;
+    btn.textContent = `↩ ${name} edit karo`;
+    btn.style.display = "inline-flex";
+    if (undoEditTimer) clearTimeout(undoEditTimer);
+    undoEditTimer = setTimeout(hideUndoEdit, 12000);
+  }
+
   function getActiveFieldInput() {
     if (!activeKpField || !FIELD_META[activeKpField]) return null;
     return document.getElementById(FIELD_META[activeKpField].id);
@@ -361,7 +405,9 @@
       if (cur.length >= 4) return;
       cur += key;
       inp.value = cur;
+      if (!editingListId && activeKpField !== "patient") hideUndoEdit();
       triggerFieldValueChanged(activeKpField, cur);
+      highlightActiveField(activeKpField);
       return;
     }
 
@@ -370,12 +416,7 @@
       cur = cur.slice(0, -1);
       inp.value = cur;
       triggerFieldValueChanged(activeKpField, cur);
-      return;
-    }
-
-    if (key === "clear") {
-      inp.value = "";
-      triggerFieldValueChanged(activeKpField, "");
+      highlightActiveField(activeKpField);
       return;
     }
 
@@ -389,26 +430,13 @@
         activeKpField = ENTRY_ORDER[idx + 1];
         highlightActiveField(activeKpField);
       } else {
-        // On last tube 'G': in Outreach jump to Total Patient if empty, else loop to S with hint
+        // Last tube 'G': Next itself is Save, except Outreach still needs patients first.
         if (activeOpd === "outreach" && num(document.getElementById("dayPatientInput").value) === 0) {
           openFastKeypad("patient");
           showToast("Ab Total Patient daal kar Save karein");
         } else {
-          showToast("Last box (G) — neeche Save dabayein!");
+          saveCurrentList(true);
         }
-      }
-      return;
-    }
-
-    if (key === "prev") {
-      if (activeKpField === "patient") {
-        openFastKeypad("G");
-        return;
-      }
-      const idx = ENTRY_ORDER.indexOf(activeKpField);
-      if (idx > 0) {
-        activeKpField = ENTRY_ORDER[idx - 1];
-        highlightActiveField(activeKpField);
       }
       return;
     }
@@ -416,8 +444,8 @@
     if (key === "save") {
       if (activeKpField === "patient") {
         savePatientImmediate(num(inp.value));
-        closeFastKeypad();
         showToast("Total Patient saved!");
+        readyForNextList();
       } else {
         saveCurrentList(true);
       }
@@ -916,10 +944,7 @@
     }
     updateLiveListTotal();
     renderDailyView();
-    if (keypadOpen) {
-      activeKpField = "S";
-      highlightActiveField("S");
-    }
+    readyForNextList();
   }
 
   function resetOutreachDay() {
@@ -940,6 +965,7 @@
   }
 
   function startEditList(listId) {
+    hideUndoEdit();
     const dayObj = getOrInitDay(currentDate);
     const idx = dayObj.lists.findIndex((x) => x.id === listId);
     if (idx === -1) return;
@@ -974,6 +1000,7 @@
       }
     });
     if (editingListId === listId) editingListId = null;
+    if (lastSavedList && lastSavedList.listId === listId) hideUndoEdit();
     persistDay(dayObj, true);
     renderDailyView();
     renderMonthlyView();
@@ -1019,17 +1046,23 @@
     }
     if (!Array.isArray(dayObj.lists)) dayObj.lists = [];
 
+    let savedListId = null;
+    let savedListName = "";
     if (editingListId) {
       const idx = dayObj.lists.findIndex((x) => x.id === editingListId);
       if (idx !== -1) {
         dayObj.lists[idx] = { ...dayObj.lists[idx], ...vals };
+        savedListId = dayObj.lists[idx].id;
+        savedListName = dayObj.lists[idx].name || `List #${idx + 1}`;
       }
       showToast("List updated!");
     } else {
       const nextIdx = dayObj.lists.length + 1;
+      savedListId = "lst_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+      savedListName = `List #${nextIdx}`;
       dayObj.lists.push({
-        id: "lst_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
-        name: `List #${nextIdx}`,
+        id: savedListId,
+        name: savedListName,
         ...vals,
         ts: Date.now()
       });
@@ -1045,13 +1078,9 @@
     renderDailyView();
     renderMonthlyView();
 
-    // Ready instantly for the next list!
-    if (fromKeypad && keypadOpen && settings.useCustomKeypad !== false) {
-      activeKpField = "S";
-      highlightActiveField("S");
-    } else if (settings.useCustomKeypad === false) {
-      document.getElementById("inS").focus();
-    }
+    // Ready instantly for the next list, whichever Save button was used.
+    if (savedListId) showUndoEdit(savedListId, savedListName);
+    readyForNextList();
   }
 
   // ==================== MONTHLY VIEW RENDERING ====================
@@ -1281,7 +1310,7 @@
       const total = summary.tubes[k];
       return {
         key: k,
-        name: FIELD_META[k].label,
+        name: { S: "Serum", E: "EDTA", R: "Random", F: "Fasting", G: "PP", H: "HbA1c", P: "PT/INR" }[k],
         total,
         share: summary.vacutainer ? (total / summary.vacutainer) * 100 : null,
         avgPerDay: summary.tubeDays ? total / summary.tubeDays : null,
@@ -1296,6 +1325,9 @@
       if (!fastestTube || t.growth > fastestTube.growth) fastestTube = t;
     });
 
+    // Month-end estimate from this month's daily averages.
+    const monthSummary = advSummarize(curMonthDays);
+
     // Graph rows: every calendar date of the selected month.
     const totalDays = getDaysInMonth(ymTo);
     const graphRows = [];
@@ -1303,8 +1335,15 @@
       graphRows.push(advDayRecord(`${ymTo}-${String(d).padStart(2, "0")}`));
     }
 
+    const expectedWorkingDays = graphRows.filter((d) => d.hasData || d.status === "working").length;
+    const monthEndEstimate = {
+      expectedWorkingDays,
+      patients: monthSummary.avgPatients === null ? null : monthSummary.avgPatients * expectedWorkingDays,
+      tubes: monthSummary.avgTubes === null ? null : monthSummary.avgTubes * expectedWorkingDays
+    };
+
     return {
-      ymFrom, ymTo, prevYM, cutoffDay, prevCutoff,
+      ymFrom, ymTo, prevYM, cutoffDay, prevCutoff, monthEndEstimate,
       rangeDays, summary, weekdays, heaviestWeekday,
       topDays, lightestDay, curCompare, prevCompare,
       tubes, fastestTube, graphRows
@@ -1438,6 +1477,11 @@
            ${compareTile("Total Sample", cur.vacutainer, prev.vacutainer, (v) => String(v))}
            ${compareTile("Avg Patient / Din", cur.avgPatients, prev.avgPatients, advFmt1)}
            ${compareTile("Avg Sample / Din", cur.avgTubes, prev.avgTubes, advFmt1)}
+         </div>
+         <div class="adv-estimate">
+           <span>Mahine ke end ka andaz (${stats.monthEndEstimate.expectedWorkingDays} working din)</span>
+           <strong>${stats.monthEndEstimate.patients === null ? "—" : Math.round(stats.monthEndEstimate.patients)} Patient • ${stats.monthEndEstimate.tubes === null ? "—" : Math.round(stats.monthEndEstimate.tubes)} Sample</strong>
+           <small>Roz ke average se andaz hai, chhutti badlegi to andaz bhi badlega</small>
          </div>`;
 
     // Tube-wise load
@@ -1445,7 +1489,7 @@
       ? '<div class="adv-empty">Is range mein sample entry abhi nahi hai.</div>'
       : stats.tubes.map((t) => `
         <div class="adv-tube-row${stats.fastestTube && t.key === stats.fastestTube.key ? " adv-tube-fast" : ""}">
-          <span class="adv-tube-name"><strong>${t.key}</strong><small>${escapeHtml(t.name.split("•")[1] ? t.name.split("•")[1].trim() : "")}${stats.fastestTube && t.key === stats.fastestTube.key ? " 🚀" : ""}</small></span>
+          <span class="adv-tube-name"><strong>${t.key}</strong><small>${escapeHtml(t.name)}${stats.fastestTube && t.key === stats.fastestTube.key ? " 🚀" : ""}</small></span>
           <span class="adv-bar-track"><span class="adv-bar-fill adv-bar-tube" style="width:${t.share ? Math.max(3, t.share) : 0}%"></span></span>
           <span class="adv-tube-nums">${t.total} • ${advFmt1(t.share)}%<small>${advFmt1(t.avgPerDay)}/din</small></span>
           ${advPctHtml(t.curMonth, t.prevMonth)}
@@ -2314,6 +2358,7 @@
       const input = document.getElementById("in" + k);
       input.addEventListener("input", (e) => {
         e.target.value = String(e.target.value || "").replace(/[^0-9]/g, "");
+        if (!editingListId && e.target.value) hideUndoEdit();
         triggerFieldValueChanged(k, e.target.value);
       });
       input.addEventListener("keydown", (e) => {
@@ -2336,6 +2381,46 @@
         handleKeypadPress(btn.dataset.kp);
       });
     });
+
+    // Undo = reopen the just-saved list in edit mode (never deletes it)
+    document.getElementById("btnUndoEdit").addEventListener("click", () => {
+      if (!lastSavedList) return;
+      if (lastSavedList.opd !== activeOpd || lastSavedList.date !== currentDate) {
+        hideUndoEdit();
+        return;
+      }
+      const listId = lastSavedList.listId;
+      startEditList(listId);
+      showToast("List delete nahi hui — edit mode mein khul gayi");
+    });
+
+    // Hold backspace to clear the whole field (replaces the old C key)
+    const kpBackBtn = document.getElementById("kpBackBtn");
+    kpBackBtn.addEventListener("pointerdown", () => {
+      kpBackHoldFired = false;
+      kpBackHoldTimer = setTimeout(() => {
+        kpBackHoldFired = true;
+        const inp = getActiveFieldInput();
+        if (inp && activeKpField) {
+          inp.value = "";
+          triggerFieldValueChanged(activeKpField, "");
+          highlightActiveField(activeKpField);
+          showToast("Number saaf ho gaya");
+        }
+      }, 550);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => {
+      kpBackBtn.addEventListener(ev, () => {
+        if (kpBackHoldTimer) { clearTimeout(kpBackHoldTimer); kpBackHoldTimer = null; }
+      });
+    });
+    kpBackBtn.addEventListener("click", (e) => {
+      if (kpBackHoldFired) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        kpBackHoldFired = false;
+      }
+    }, true);
 
     document.getElementById("btnCloseKeypad").addEventListener("click", closeFastKeypad);
 
@@ -2371,7 +2456,7 @@
         handleKeypadPress("back");
       } else if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
-        handleKeypadPress(e.shiftKey ? "prev" : "next");
+        handleKeypadPress("next");
       } else if (e.key === "Escape") {
         e.preventDefault();
         closeFastKeypad();

@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>OPD Lab Sample Register</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=7" />
+  <link rel="stylesheet" href="style.css?v=8" />
   <!-- ExcelJS for styled .xlsx export with real formulas & alternating grey/white rows -->
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <!-- jsPDF + AutoTable for crisp 1-page A4 PDF export -->
@@ -145,6 +145,7 @@
               <span class="list-badge" id="formListBadge">List #1</span>
               <span class="editing-tag" id="editingTag" style="display:none;">Editing</span>
               <span class="saved-tag" id="outreachSavedTag" style="display:none;">Saved ✓</span>
+              <button type="button" class="undo-edit-btn" id="btnUndoEdit" style="display:none;"></button>
             </div>
             <div class="live-list-total">
               <span id="liveTotalLabel">List Total:</span> <strong id="liveListTotal">0</strong>
@@ -244,76 +245,6 @@
         <div class="mkpi"><span>R + F + G</span><strong id="mTotalRFG">0</strong></div>
       </div>
 
-      <!-- APP-ONLY PERSONAL STATS CARD (Never exported to PDF / Excel / Sheet) -->
-      <div class="card personal-stats-card" id="personalStatsCard">
-        <div class="stats-top-row">
-          <span class="stats-title">📈 Daily Average &amp; Highest Day</span>
-          <span class="app-only-pill">Only in App</span>
-        </div>
-        <div class="stats-grid">
-          <div class="stat-tile">
-            <span class="stat-lbl">Avg Patients / Day</span>
-            <strong class="stat-num" id="statAvgPt">—</strong>
-          </div>
-          <div class="stat-tile">
-            <span class="stat-lbl">Avg Tubes / Day</span>
-            <strong class="stat-num" id="statAvgVac">—</strong>
-          </div>
-          <div class="stat-tile stat-tile-peak" id="statHighestTile" title="Tap to open highest day">
-            <span class="stat-lbl">🏆 Highest Load Day</span>
-            <strong class="stat-peak-date" id="statHighDate">—</strong>
-            <span class="stat-peak-sub" id="statHighMeta">No data yet</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- APP-ONLY ADVANCE STATS CARD (Never exported to PDF / Excel / Sheet) -->
-      <div class="card advance-stats-card" id="advanceStatsCard">
-        <div class="stats-top-row">
-          <span class="stats-title">📊 Advance Stats • <span id="advOpdLabel">NCI OPD</span></span>
-          <span class="app-only-pill">Only in App</span>
-        </div>
-        <div class="adv-range" role="tablist" aria-label="Advance stats range">
-          <button type="button" class="adv-range-btn active" data-adv-range="month">Is Mahina</button>
-          <button type="button" class="adv-range-btn" data-adv-range="3m">Pichhle 3 Mahine</button>
-          <button type="button" class="adv-range-btn" data-adv-range="all">Saara Data</button>
-        </div>
-        <div class="adv-note" id="advNote"></div>
-        <div class="adv-summary" id="advSummary"></div>
-
-        <div class="adv-section">
-          <h4>Kis din sabse zyada load?</h4>
-          <div id="advWeekday"></div>
-        </div>
-
-        <div class="adv-section">
-          <h4>Date-wise Patient vs Sample</h4>
-          <div class="adv-legend">
-            <span><i class="adv-dot adv-dot-tubes"></i>Sample (tubes)</span>
-            <span><i class="adv-dot adv-dot-patients"></i>Patient</span>
-          </div>
-          <div id="advGraph"></div>
-          <div id="advGraphDetail"></div>
-        </div>
-
-        <div class="adv-section">
-          <h4>Top 5 Heavy Days</h4>
-          <div id="advTopDays"></div>
-          <div id="advLightest"></div>
-        </div>
-
-        <div class="adv-section">
-          <h4>Pichhle Mahine Se Compare</h4>
-          <div id="advCompare"></div>
-        </div>
-
-        <div class="adv-section">
-          <h4>Tube-wise Load</h4>
-          <div id="advTubes"></div>
-          <div class="adv-tube-summary" id="advTubeSummary"></div>
-        </div>
-      </div>
-
       <!-- Export & Sync Actions -->
       <div class="export-bar">
         <button class="btn btn-excel" id="btnExportExcel">
@@ -362,6 +293,76 @@
           </table>
         </div>
       </div>
+      <!-- APP-ONLY PERSONAL STATS CARD (Never exported to PDF / Excel / Sheet) -->
+      <div class="card personal-stats-card" id="personalStatsCard">
+        <div class="stats-top-row">
+          <span class="stats-title">📈 Daily Average &amp; Highest Day</span>
+          <span class="app-only-pill">Only in App</span>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-tile">
+            <span class="stat-lbl">Avg Patients / Day</span>
+            <strong class="stat-num" id="statAvgPt">—</strong>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-lbl">Avg Tubes / Day</span>
+            <strong class="stat-num" id="statAvgVac">—</strong>
+          </div>
+          <div class="stat-tile stat-tile-peak" id="statHighestTile" title="Tap to open highest day">
+            <span class="stat-lbl">🏆 Highest Load Day</span>
+            <strong class="stat-peak-date" id="statHighDate">—</strong>
+            <span class="stat-peak-sub" id="statHighMeta">No data yet</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- APP-ONLY ADVANCE STATS CARD (Never exported to PDF / Excel / Sheet) -->
+      <div class="card advance-stats-card" id="advanceStatsCard">
+        <div class="stats-top-row">
+          <span class="stats-title">📊 Advance Stats • <span id="advOpdLabel">NCI OPD</span></span>
+          <span class="app-only-pill">Only in App</span>
+        </div>
+        <div class="adv-range" role="tablist" aria-label="Advance stats range">
+          <button type="button" class="adv-range-btn active" data-adv-range="month">Is Mahina</button>
+          <button type="button" class="adv-range-btn" data-adv-range="3m">3 Mahine</button>
+          <button type="button" class="adv-range-btn" data-adv-range="all">Saara Data</button>
+        </div>
+        <div class="adv-note" id="advNote"></div>
+        <div class="adv-summary" id="advSummary"></div>
+
+        <div class="adv-section">
+          <h4>Kis din sabse zyada load?</h4>
+          <div id="advWeekday"></div>
+        </div>
+
+        <div class="adv-section">
+          <h4>Date-wise Patient vs Sample</h4>
+          <div class="adv-legend">
+            <span><i class="adv-dot adv-dot-tubes"></i>Sample (tubes)</span>
+            <span><i class="adv-dot adv-dot-patients"></i>Patient</span>
+          </div>
+          <div id="advGraph"></div>
+          <div id="advGraphDetail"></div>
+        </div>
+
+        <div class="adv-section">
+          <h4>Top 5 Heavy Days</h4>
+          <div id="advTopDays"></div>
+          <div id="advLightest"></div>
+        </div>
+
+        <div class="adv-section">
+          <h4>Pichhle Mahine Se Compare</h4>
+          <div id="advCompare"></div>
+        </div>
+
+        <div class="adv-section">
+          <h4>Tube-wise Load</h4>
+          <div id="advTubes"></div>
+          <div class="adv-tube-summary" id="advTubeSummary"></div>
+        </div>
+      </div>
+
     </section>
 
     <!-- ==================== TAB 3: SETTINGS & SYNC ==================== -->
@@ -474,20 +475,18 @@
       <button type="button" class="kp-key" data-kp="1">1</button>
       <button type="button" class="kp-key" data-kp="2">2</button>
       <button type="button" class="kp-key" data-kp="3">3</button>
-      <button type="button" class="kp-key kp-fn" data-kp="back" aria-label="Backspace">⌫</button>
+      <button type="button" class="kp-key kp-back" data-kp="back" id="kpBackBtn" aria-label="Backspace (dabaye rakho to poora number saaf)">⌫</button>
 
       <button type="button" class="kp-key" data-kp="4">4</button>
       <button type="button" class="kp-key" data-kp="5">5</button>
       <button type="button" class="kp-key" data-kp="6">6</button>
-      <button type="button" class="kp-key kp-fn" data-kp="clear" aria-label="Clear field">C</button>
+      <button type="button" class="kp-key kp-next" data-kp="next" id="kpNextBtn">Next →</button>
 
       <button type="button" class="kp-key" data-kp="7">7</button>
       <button type="button" class="kp-key" data-kp="8">8</button>
       <button type="button" class="kp-key" data-kp="9">9</button>
-      <button type="button" class="kp-key kp-next" data-kp="next">Next →</button>
 
-      <button type="button" class="kp-key kp-fn" data-kp="prev">‹ Prev</button>
-      <button type="button" class="kp-key" data-kp="0">0</button>
+      <button type="button" class="kp-key kp-zero" data-kp="0">0</button>
       <button type="button" class="kp-key kp-save" data-kp="save" id="kpSaveBtn">✓ Save List</button>
     </div>
   </div>
@@ -557,6 +556,6 @@
   <!-- TOAST -->
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>
